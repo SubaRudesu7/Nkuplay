@@ -66,7 +66,9 @@ public sealed partial class MainWindow : Window
         engine.CommandFailed += (command, error) => Debug.WriteLine($"Nkuplay: {command}: {error.Code} {error.Message}");
         Home.Attach(engine, this);
         Home.HeroUnderTitleBarChanged += _ => UpdateTitleBar();
+        LibraryPage.Attach(engine, this);
         Player.Attach(engine, this);
+        Player.BarsShownChanged += _ => UpdateCaption();
         Closed += (_, _) =>
         {
             Player.Release();
@@ -130,6 +132,7 @@ public sealed partial class MainWindow : Window
         }
         UpdateNav(state);
         Home.Update(state);
+        LibraryPage.Update(state);
         Player.Update(state);
         Root.RequestedTheme = state.Appearance switch
         {
@@ -161,6 +164,7 @@ public sealed partial class MainWindow : Window
         TitleHeroShade.Opacity = hero ? 1 : 0;
         TitleShade.Opacity = onHome && !hero ? 1 : 0;
         CaptionOverVideo(video || hero);
+        UpdateCaption();
     }
 
     /// <summary>播放页开着时，按键都先交给它（快捷键不管焦点在哪个按钮上）。</summary>
@@ -177,6 +181,20 @@ public sealed partial class MainWindow : Window
         if (Player.Visibility == Visibility.Visible)
         {
             Player.HandleKeyUp(e);
+        }
+    }
+
+    /// <summary>
+    /// 窗口按钮藏不藏：播放页上下栏收起时（沉浸观看）把标题栏收起来，右上角的三个按钮跟着藏起来；
+    /// 动一下鼠标叫出上下栏时再出来。
+    /// </summary>
+    private void UpdateCaption()
+    {
+        var immersive = Player.Visibility == Visibility.Visible && !Player.BarsShown;
+        var option = immersive ? TitleBarHeightOption.Collapsed : TitleBarHeightOption.Tall;
+        if (AppWindow.TitleBar.PreferredHeightOption != option)
+        {
+            AppWindow.TitleBar.PreferredHeightOption = option;
         }
     }
 
@@ -245,7 +263,8 @@ public sealed partial class MainWindow : Window
             pill.IsChecked = (Page)pill.Tag == shown;
         }
         Home.Visibility = shown == Page.Home ? Visibility.Visible : Visibility.Collapsed;
-        NotYet.Visibility = shown == Page.Home ? Visibility.Collapsed : Visibility.Visible;
+        LibraryPage.Visibility = shown == Page.Library ? Visibility.Visible : Visibility.Collapsed;
+        NotYet.Visibility = shown is Page.Home or Page.Library ? Visibility.Collapsed : Visibility.Visible;
         UpdateTitleBar();
     }
 

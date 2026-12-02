@@ -26,6 +26,23 @@ internal static class Labels
         _ => day.ToString(),
     };
 
+    public static string Of(LibraryFilter filter) => filter switch
+    {
+        LibraryFilter.All => "全部",
+        LibraryFilter.Watching => "在看",
+        LibraryFilter.Unwatched => "没看",
+        LibraryFilter.Finished => "看完",
+        _ => filter.ToString(),
+    };
+
+    public static string Of(LibrarySort sort) => sort switch
+    {
+        LibrarySort.Added => "最近加入",
+        LibrarySort.Name => "名称",
+        LibrarySort.Watched => "最近观看",
+        _ => sort.ToString(),
+    };
+
     /// <summary>播到哪里，例如 <c>12:34</c>；一小时以上写成 <c>1:02:03</c>。</summary>
     public static string Clock(double seconds, bool hours)
     {

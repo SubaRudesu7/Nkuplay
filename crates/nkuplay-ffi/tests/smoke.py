@@ -4,7 +4,7 @@
     cargo build -p nkuplay-ffi
     cargo run -p nkuplay-bindgen -- generate --library target/debug/nkuplay_ffi.dll --language python --out-dir target/bindings/python/nkuplay
     （再在 target/bindings/python/nkuplay 里放一个空的 __init__.py，和 target/debug/nkuplay_ffi.dll）
-    python -I nkuplay-ffi/tests/smoke.py target/bindings/python [视频文件]
+    python -I crates/nkuplay-ffi/tests/smoke.py target/bindings/python [视频文件]
 
 给了视频文件时还会打开它，等播放器报“在播”，再关掉。数据放在临时文件夹里。
 """

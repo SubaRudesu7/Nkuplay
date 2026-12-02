@@ -130,7 +130,6 @@ macro_rules! commands {
     };
 }
 
-
 choice! {
     /// 当前视频的弹幕处于什么阶段。
     pub enum DanmakuStatus {
@@ -1196,7 +1195,10 @@ mod tests {
             duration_ms: Some(1000),
         };
         let json = serde_json::to_string(&command).unwrap();
-        assert_eq!(json, r#"{"command":"seek","fraction":0.5,"duration_ms":1000}"#);
+        assert_eq!(
+            json,
+            r#"{"command":"seek","fraction":0.5,"duration_ms":1000}"#
+        );
         assert_eq!(serde_json::from_str::<Command>(&json).unwrap(), command);
         let open: Command =
             serde_json::from_str(r#"{"command":"open_file","file":"file:///C:/a.mkv"}"#).unwrap();

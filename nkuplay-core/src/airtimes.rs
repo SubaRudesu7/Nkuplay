@@ -170,8 +170,8 @@ impl Source {
         Self { api, cache }
     }
 
-    pub fn built_in() -> Self {
-        Self::new(Some(Box::new(Http)), bern::storage::cache_dir())
+    pub fn built_in(cache: Option<PathBuf>) -> Self {
+        Self::new(Some(Box::new(Http)), cache)
     }
 
     pub fn available(&self) -> bool {

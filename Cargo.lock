@@ -930,7 +930,6 @@ dependencies = [
 name = "nkuplay-core"
 version = "0.1.0"
 dependencies = [
- "bern",
  "chrono",
  "nkuplay-dandanplay",
  "nkuplay-danmaku",
@@ -977,7 +976,8 @@ dependencies = [
 name = "nkuplay-protocol"
 version = "0.1.0"
 dependencies = [
- "bern",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

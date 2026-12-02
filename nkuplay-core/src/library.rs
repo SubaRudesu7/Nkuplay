@@ -426,8 +426,7 @@ pub fn is_video(name: &str) -> bool {
 
 /// 文件夹 `url` 里（含子文件夹，跳过隐藏的）的所有视频。会阻塞。
 pub fn videos(url: &str) -> Result<Vec<VideoFile>, String> {
-    let entries = bern::files::walk(url, |entry| !entry.name.starts_with('.'))
-        .map_err(|error| error.message)?;
+    let entries = crate::files::walk(url, |entry| !entry.name.starts_with('.'))?;
     Ok(entries
         .into_iter()
         .filter(|entry| !entry.folder && is_video(&entry.name))
@@ -461,8 +460,8 @@ impl Store {
     }
 
     /// 应用的数据文件夹。
-    pub fn built_in() -> Self {
-        Self::new(bern::storage::data_dir())
+    pub fn built_in(data: Option<PathBuf>) -> Self {
+        Self::new(data)
     }
 
     /// 存下的内容；没有或读不出来时是空的。
@@ -633,7 +632,7 @@ mod tests {
         for name in ["01.mkv", "S1/02.mp4", "S1/02.ass", ".hidden/03.mkv"] {
             std::fs::write(root.join(name), b"x").unwrap();
         }
-        let url = bern::media::MediaSource::file(&root).url;
+        let url = nkuplay_protocol::MediaSource::file(&root).url;
         let mut found = videos(&url).unwrap();
         found.sort_by(|a, b| a.name.cmp(&b.name));
         let found: Vec<(&str, &str)> = found

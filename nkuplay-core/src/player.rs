@@ -7,13 +7,11 @@
 use crate::danmaku::Choice;
 use crate::settings::{self, Settings};
 use crate::{Arrival, NkuplayEngine, details, library, no_source};
-use bern::CommandError;
-use bern::media::MediaSource;
 use nkuplay_dandanplay::{Comment, CommentMode, SearchedAnime};
 use nkuplay_mpv::{DanmakuConfig, MediaInfo};
-use nkuplay_protocol::nkuplay::{
-    BarStay, DanmakuLine, DanmakuStatus, HoldRate, InfoRow, Link, SubtitleRow, MatchAnime, MatchEpisode,
-    NavItem, PlayEpisode, SeekStep, Word,
+use nkuplay_protocol::{
+    BarStay, CommandError, DanmakuLine, DanmakuStatus, Effect, HoldRate, InfoRow, Link, MatchAnime,
+    MatchEpisode, MediaSource, NavItem, PlayEpisode, SeekStep, SubtitleRow, Word,
 };
 use std::sync::Arc;
 
@@ -524,14 +522,15 @@ impl NkuplayEngine {
         self.settings_changed();
     }
 
-    pub(crate) fn open_link_at(&self, link: &Link) -> Result<(), CommandError> {
+    pub(crate) fn open_link_at(&mut self, link: &Link) -> Result<(), CommandError> {
         let url = match link {
             Link::Source => "https://github.com/SubaRudesu7/Nkuplay",
             Link::Dandanplay => "https://www.dandanplay.com/",
             Link::Tmdb => "https://www.themoviedb.org/",
             Link::BangumiData => "https://github.com/bangumi-data/bangumi-data",
         };
-        bern::platform::open_https(url)
+        self.effects.push(Effect::OpenUrl(url.to_string()));
+        Ok(())
     }
 
     // ——播放页——
@@ -638,13 +637,24 @@ impl NkuplayEngine {
                     // 没有资料时用识别出的剧集名；认出的剧集名开头是“第7话”，选集里已经写了，去掉。
                     row.url
                         .as_ref()
-                        .and_then(|row_url| self.library.recents.iter().find(|recent| &recent.url == row_url))
-                        .map(|recent| recent.episode.trim_start_matches(code.as_str()).trim().to_string())
+                        .and_then(|row_url| {
+                            self.library
+                                .recents
+                                .iter()
+                                .find(|recent| &recent.url == row_url)
+                        })
+                        .map(|recent| {
+                            recent
+                                .episode
+                                .trim_start_matches(code.as_str())
+                                .trim()
+                                .to_string()
+                        })
                         .unwrap_or_default()
                 };
-                let thumb = tmdb
-                    .zip(row.number)
-                    .and_then(|((tv, season), number)| self.stills.cached_thumb(tv, season, number));
+                let thumb = tmdb.zip(row.number).and_then(|((tv, season), number)| {
+                    self.stills.cached_thumb(tv, season, number)
+                });
                 PlayEpisode {
                     id: id as i64,
                     code,
@@ -664,7 +674,11 @@ impl NkuplayEngine {
                     },
                     current,
                     local,
-                    bar: if finished || !local { 0.0 } else { percent as f64 / 100.0 },
+                    bar: if finished || !local {
+                        0.0
+                    } else {
+                        percent as f64 / 100.0
+                    },
                 }
             })
             .collect();
@@ -724,10 +738,19 @@ impl NkuplayEngine {
 
     /// 选集第 `id` 行：本地有文件时换到它。
     pub(crate) fn play_row(&mut self, id: i64) -> Result<(), CommandError> {
-        let Some(Some(row_url)) = usize::try_from(id).ok().and_then(|id| self.play.row_urls.get(id)).cloned() else {
+        let Some(Some(row_url)) = usize::try_from(id)
+            .ok()
+            .and_then(|id| self.play.row_urls.get(id))
+            .cloned()
+        else {
             return Ok(());
         };
-        match self.play.episodes.iter().position(|episode| episode.url == row_url) {
+        match self
+            .play
+            .episodes
+            .iter()
+            .position(|episode| episode.url == row_url)
+        {
             Some(index) => self.play_at(index),
             None => Ok(()),
         }
@@ -764,7 +787,9 @@ impl NkuplayEngine {
                 .iter()
                 .filter_map(|episode| episode.episode_number.parse::<u32>().ok())
             {
-                if stills.cached_thumb(tv, season, number).is_none() && stills.fetch_thumb(tv, season, number).is_some() {
+                if stills.cached_thumb(tv, season, number).is_none()
+                    && stills.fetch_thumb(tv, season, number).is_some()
+                {
                     send(Arrival::PlayImages(generation));
                 }
             }
@@ -777,10 +802,7 @@ impl NkuplayEngine {
             return Ok(());
         };
         let episodes = std::mem::take(&mut self.play.episodes);
-        <Self as nkuplay_protocol::nkuplay::Commands>::open_file(
-            self,
-            MediaSource::new(&file.url),
-        )?;
+        <Self as nkuplay_protocol::Commands>::open_file(self, MediaSource::new(&file.url))?;
         // 打开时按海报墙重新找了一遍；找不到（比如媒体库刚刷新）就沿用原来的。
         if self.play.episodes.is_empty() {
             self.play.episodes = episodes;
@@ -920,7 +942,7 @@ impl NkuplayEngine {
                 self.state.next_shown = true;
             }
             "back" => {
-                let _ = <Self as nkuplay_protocol::nkuplay::Commands>::close(self);
+                let _ = <Self as nkuplay_protocol::Commands>::close(self);
             }
             _ => {}
         }
@@ -1266,7 +1288,9 @@ fn subtitle_rows(tracks: &[nkuplay_mpv::SubtitleTrack]) -> Vec<SubtitleRow> {
         .map(|track| {
             let language = track.language.as_deref().map(language_name);
             let name = match (&language, &track.title) {
-                (Some(language), Some(title)) if language != title => format!("{language} ({title})"),
+                (Some(language), Some(title)) if language != title => {
+                    format!("{language} ({title})")
+                }
                 (Some(language), _) => language.clone(),
                 (None, Some(title)) => title.clone(),
                 (None, None) => format!("字幕 {}", track.id),
@@ -1287,7 +1311,12 @@ fn subtitle_rows(tracks: &[nkuplay_mpv::SubtitleTrack]) -> Vec<SubtitleRow> {
             if same {
                 note.push_str(&format!(" · 轨道 {}", track.id));
             }
-            SubtitleRow { id: track.id, name: name.clone(), note, on: track.selected }
+            SubtitleRow {
+                id: track.id,
+                name: name.clone(),
+                note,
+                on: track.selected,
+            }
         })
         .collect()
 }
@@ -1297,12 +1326,17 @@ fn language_name(code: &str) -> String {
     let lower = code.to_ascii_lowercase();
     let simplified = ["hans", "chs", "sc", "zh-cn", "zh-sg", "gb"];
     let traditional = ["hant", "cht", "tc", "zh-tw", "zh-hk", "big5"];
-    let has = |marks: &[&str]| marks.iter().any(|mark| lower.split(['-', '_', '.']).any(|part| part == *mark) || lower == *mark);
+    let has = |marks: &[&str]| {
+        marks
+            .iter()
+            .any(|mark| lower.split(['-', '_', '.']).any(|part| part == *mark) || lower == *mark)
+    };
     let name = match lower.split(['-', '_']).next().unwrap_or("") {
         "chi" | "zho" | "zh" | "chs" | "cht" | "sc" | "tc" => {
             if has(&simplified) || lower.starts_with("zh-cn") || lower.starts_with("zh-sg") {
                 "简体中文"
-            } else if has(&traditional) || lower.starts_with("zh-tw") || lower.starts_with("zh-hk") {
+            } else if has(&traditional) || lower.starts_with("zh-tw") || lower.starts_with("zh-hk")
+            {
                 "繁体中文"
             } else {
                 "中文"
@@ -1333,12 +1367,14 @@ mod tests {
 
     #[test]
     fn subtitle_rows_name_the_language_and_the_title() {
-        let track = |id: i64, title: Option<&str>, language: Option<&str>, external: bool| nkuplay_mpv::SubtitleTrack {
-            id,
-            title: title.map(Into::into),
-            language: language.map(Into::into),
-            selected: id == 1,
-            external,
+        let track = |id: i64, title: Option<&str>, language: Option<&str>, external: bool| {
+            nkuplay_mpv::SubtitleTrack {
+                id,
+                title: title.map(Into::into),
+                language: language.map(Into::into),
+                selected: id == 1,
+                external,
+            }
         };
         let tracks = [
             track(1, None, Some("zh-Hans"), false),

@@ -6,11 +6,11 @@
 //! - 文件是哪一集：不会变，一直保留（`match/<文件哈希>.json`）。
 //! - 那一集的弹幕：保留 [`KEEP`]（`comments/<剧集编号>.json`），所有作品一样（用户定的）。
 
-use bern::media::MediaSource;
 use nkuplay_dandanplay::{
     ChineseConversion, Client, Comment, CommentMode, Credentials, EpisodeMatch, Error, Fingerprint,
     MatchRequest, MatchResult, SearchedAnime, fingerprint_reader,
 };
+use nkuplay_protocol::MediaSource;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -215,8 +215,8 @@ impl Loader {
     }
 
     /// 用编译进程序的凭证创建，缓存放在应用的缓存文件夹里；这个构建没有凭证时为 `None`。
-    pub fn built_in() -> Option<Self> {
-        let folder = bern::storage::cache_dir().map(|dir| dir.join("danmaku"));
+    pub fn built_in(cache: Option<PathBuf>) -> Option<Self> {
+        let folder = cache.map(|dir| dir.join("danmaku"));
         Credentials::built_in()
             .map(|credentials| Self::with_folder(Client::new(credentials), folder))
     }

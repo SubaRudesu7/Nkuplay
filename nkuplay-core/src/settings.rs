@@ -1,9 +1,9 @@
 //! 设置：存在数据文件夹的 `settings.json` 里，读不出来或缺的项用默认值。
 //!
-//! 协议里的类型没有序列化，所以存盘时枚举写成名字（`"dark"`），按键写成 Bern 的写法
-//! （`"shift+right"`），读回来再换成协议的类型。
+//! 存盘的格式和协议的类型分开：枚举写成名字（`"dark"`），按键写成 [`crate::shortcut`]
+//! 的写法（`"shift+right"`），读回来再换成协议的类型。协议改了，旧的设置文件照样读得出。
 
-use nkuplay_protocol::nkuplay::{
+use nkuplay_protocol::{
     AfterEnd, Amount, Appearance, Aspect, DanmakuFont, Fill, KeyAction, Keys, LibrarySort, Page,
     Section, SkipMode, Toggle, Upscale,
 };

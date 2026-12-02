@@ -83,7 +83,9 @@ impl Seek for SourceFile {
 
 impl std::fmt::Debug for SourceFile {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SourceFile").field("len", &self.len).finish()
+        f.debug_struct("SourceFile")
+            .field("len", &self.len)
+            .finish()
     }
 }
 

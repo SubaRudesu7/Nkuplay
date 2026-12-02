@@ -3,6 +3,7 @@
 mod airtimes;
 mod danmaku;
 mod details;
+mod files;
 mod library;
 mod library_page;
 mod naming;
@@ -10,20 +11,20 @@ mod picture;
 mod player;
 mod settings;
 mod shin;
+pub mod shortcut;
 mod tmdb;
 
-use bern::CommandError;
-use bern::media::MediaSource;
 use chrono::Datelike;
 use danmaku::{Loader, Outcome};
 use library::Library;
 use nkuplay_dandanplay::{Comment, CommentMode};
 use nkuplay_mpv::{DanmakuComment, DanmakuMode};
-use nkuplay_protocol::nkuplay::{
-    self, AfterEnd, Amount, Appearance, Aspect, Backdrop, BarStay, DanmakuFont, DanmakuStatus,
-    DayChip, DetailComment, DetailEpisode, DetailFact, DetailGroup, DetailScore, DetailTag, Fill,
-    Folder, HeroDot, HoldRate, HomeMark, KeyAction, LibraryFilter, LibrarySort, Link, Page, Recent,
-    Section, SeekStep, Series, ShinAnime, ShinStatus, SkipMode, State, Toggle, Upscale, Weekday,
+use nkuplay_protocol::{
+    AfterEnd, Amount, Appearance, Aspect, Backdrop, BarStay, CommandError, DanmakuFont,
+    DanmakuStatus, DayChip, DetailComment, DetailEpisode, DetailFact, DetailGroup, DetailScore,
+    DetailTag, Effect, Fill, Folder, HeroDot, HoldRate, HomeMark, KeyAction, LibraryFilter,
+    LibrarySort, Link, MediaSource, Page, Recent, Section, SeekStep, Series, ShinAnime, ShinStatus,
+    SkipMode, State, Toggle, Upscale, Weekday,
 };
 use shin::Season;
 use std::collections::{HashMap, HashSet};
@@ -278,6 +279,10 @@ pub struct NkuplayEngine {
     results: (Sender<Arrival>, Receiver<Arrival>),
     /// 把一件事放到引擎线程之外去做。
     run: fn(Job),
+    /// 后台的结果放进 `results` 以后叫醒宿主；测试里没有宿主，也就没有它。
+    waker: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// 要界面替引擎做、还没交出去的事。
+    effects: Vec<Effect>,
     /// 最近一次要跳到的位置（毫秒）和请求的时刻。播放器跳过去、报回新位置要一点时间，
     /// 这段时间里连按方向键要在这个位置上接着加减，而不是在还没更新的位置上。
     last_seek: Option<(i64, Instant)>,
@@ -340,24 +345,41 @@ fn on_a_thread(job: Job) {
     std::thread::spawn(job);
 }
 
-impl Default for NkuplayEngine {
-    fn default() -> Self {
-        // 有 libmpv 时视频由它播放，没有时由平台自带的播放器接手。测试两者都不需要。
+/// 应用的文件夹，由各平台的界面在创建引擎时给出。没有时对应的东西不存。
+#[derive(Clone, Debug, Default)]
+pub struct Dirs {
+    /// 缓存：弹幕、新番列表、剧照、离开时的画面等，删了能重新取。
+    pub cache: Option<PathBuf>,
+    /// 数据：媒体库、观看进度和设置。
+    pub data: Option<PathBuf>,
+}
+
+impl NkuplayEngine {
+    /// 正式运行用的引擎：用编译进程序的凭证，文件存在 `dirs` 里，后台的事各开一个线程做。
+    pub fn built_in(dirs: Dirs) -> Self {
+        // 有 libmpv 时视频由它播放。测试不需要。
         #[cfg(not(test))]
         nkuplay_mpv::install();
+        let cache = dirs.cache;
         Self::new(
-            Loader::built_in().map(Arc::new),
+            Loader::built_in(cache.clone()).map(Arc::new),
             Sources {
-                shin: shin::Source::built_in(),
-                airtimes: airtimes::Source::built_in(),
-                details: details::Source::built_in(),
-                stills: tmdb::Stills::built_in(),
-                shots: bern::storage::cache_dir().map(|dir| dir.join("shots")),
+                shin: shin::Source::built_in(cache.clone()),
+                airtimes: airtimes::Source::built_in(cache.clone()),
+                details: details::Source::built_in(cache.clone()),
+                stills: tmdb::Stills::built_in(cache.clone()),
+                shots: cache.map(|dir| dir.join("shots")),
             },
-            library::Store::built_in(),
+            library::Store::built_in(dirs.data),
             Today::now(),
             on_a_thread,
         )
+    }
+
+    /// 后台的事做完、结果放进收件箱时调用 `wake`；宿主收到后在引擎线程上调用
+    /// [`Engine::wake`](nkuplay_protocol::Engine::wake) 收下结果。
+    pub fn set_waker(&mut self, wake: impl Fn() + Send + Sync + 'static) {
+        self.waker = Some(Arc::new(wake));
     }
 }
 
@@ -409,12 +431,12 @@ impl NkuplayEngine {
                     .into(),
                 today: Vec::new(),
                 today_count: 0,
-                today_day: today.weekday.clone(),
+                today_day: today.weekday,
                 shin: ShinStatus::NotLoaded,
                 shin_outdated: false,
                 shin_year: String::new(),
                 shin_month: 1,
-                shin_day: today.weekday.clone(),
+                shin_day: today.weekday,
                 shin_days: Vec::new(),
                 shin_shown: Vec::new(),
                 shin_count: 0,
@@ -578,6 +600,8 @@ impl NkuplayEngine {
             today,
             results: channel(),
             run,
+            waker: None,
+            effects: Vec::new(),
             last_seek: None,
             settings,
             settings_folder,
@@ -598,13 +622,12 @@ impl NkuplayEngine {
     /// 在后台做 `job`，做完后把结果送回引擎线程，在 `wake` 里收下。
     fn in_background(&self, job: impl FnOnce() -> Arrival + Send + 'static) {
         let results = self.results.0.clone();
-        // 命令运行期间才拿得到唤醒器；测试里没有宿主，也就没有它。
-        let waker = bern::wake::waker();
+        let waker = self.waker.clone();
         (self.run)(Box::new(move || {
             if results.send(job()).is_ok()
                 && let Some(waker) = waker
             {
-                waker.wake();
+                waker();
             }
         }));
     }
@@ -612,13 +635,13 @@ impl NkuplayEngine {
     /// 在别的线程上做一件会分几次交回结果的事（`send` 每交一次就唤醒引擎一次）。
     fn in_background_many(&self, job: impl FnOnce(&dyn Fn(Arrival)) + Send + 'static) {
         let results = self.results.0.clone();
-        let waker = bern::wake::waker();
+        let waker = self.waker.clone();
         (self.run)(Box::new(move || {
             let send = |arrival: Arrival| {
                 if results.send(arrival).is_ok()
                     && let Some(waker) = &waker
                 {
-                    waker.wake();
+                    waker();
                 }
             };
             job(&send);
@@ -1061,8 +1084,7 @@ impl NkuplayEngine {
     }
 
     /// 背景的剧照换成选中那一集的：缓存里有的先用；`fetch` 为真时在后台把这一集缺的剧照和各集的
-    /// 缩略图取回来。后台取完要唤醒引擎，所以只在命令里取
-    /// （[`bern::wake::waker`] 只在命令执行时拿得到）。
+    /// 缩略图取回来。
     fn want_images(&mut self, fetch: bool) {
         let Some((key, tv, season, episode)) = self.wanted_stills() else {
             return;
@@ -1492,7 +1514,7 @@ impl NkuplayEngine {
     }
 }
 
-impl nkuplay::Commands for NkuplayEngine {
+impl nkuplay_protocol::Commands for NkuplayEngine {
     fn open_file(&mut self, file: MediaSource) -> Result<(), CommandError> {
         // 在播放页里直接换片：先留下正在看的这个的画面。
         if self.state.has_video {
@@ -1974,9 +1996,8 @@ impl nkuplay::Commands for NkuplayEngine {
         let keys = if keys.trim().is_empty() {
             String::new()
         } else {
-            bern::shortcut::parse_shortcut(&keys)
-                .map_err(|reason| CommandError::new("invalid_shortcut", reason.to_string()))?
-                .to_string()
+            shortcut::parse(&keys)
+                .map_err(|reason| CommandError::new("invalid_shortcut", reason))?
         };
         self.edit_settings(|s| s.set_key(&action, &keys));
         Ok(())
@@ -2168,7 +2189,7 @@ impl nkuplay::Commands for NkuplayEngine {
 
     fn resume_series(&mut self, id: i64) -> Result<(), CommandError> {
         let url = self.resume_url(id)?;
-        <Self as nkuplay::Commands>::open_file(self, MediaSource::new(&url))
+        <Self as nkuplay_protocol::Commands>::open_file(self, MediaSource::new(&url))
     }
 
     fn finish_series(&mut self, id: i64) -> Result<(), CommandError> {
@@ -2181,7 +2202,7 @@ impl nkuplay::Commands for NkuplayEngine {
 
     fn reidentify_series(&mut self, id: i64) -> Result<(), CommandError> {
         self.reidentify_series_at(id)?;
-        <Self as nkuplay::Commands>::refresh_library(self)
+        <Self as nkuplay_protocol::Commands>::refresh_library(self)
     }
 
     fn reveal_series(&mut self, id: i64) -> Result<(), CommandError> {
@@ -2189,9 +2210,13 @@ impl nkuplay::Commands for NkuplayEngine {
     }
 }
 
-impl nkuplay::Engine for NkuplayEngine {
+impl nkuplay_protocol::Engine for NkuplayEngine {
     fn state(&self) -> &State {
         &self.state
+    }
+
+    fn take_effects(&mut self) -> Vec<Effect> {
+        std::mem::take(&mut self.effects)
     }
 
     /// 收下后台做完的事。为已经换掉或关掉的视频取回的弹幕直接丢弃。
@@ -2327,7 +2352,7 @@ impl nkuplay::Engine for NkuplayEngine {
 mod tests {
     use super::*;
     use crate::danmaku::tests::FakeApi;
-    use nkuplay::{Commands, Engine};
+    use nkuplay_protocol::{Commands, Engine};
     use std::io::Write;
     use std::path::PathBuf;
     use std::sync::Mutex;
@@ -2465,6 +2490,29 @@ mod tests {
         engine.close().unwrap();
         assert!(!engine.state.has_video);
         assert_eq!(engine.state.danmaku, DanmakuStatus::Off);
+    }
+
+    #[test]
+    fn a_link_is_handed_to_the_platform_once() {
+        let mut engine = engine(None, at_once);
+        engine.open_link(Link::Dandanplay).unwrap();
+        assert_eq!(
+            engine.take_effects(),
+            [Effect::OpenUrl("https://www.dandanplay.com/".to_string())]
+        );
+        assert_eq!(engine.take_effects(), []);
+    }
+
+    #[test]
+    fn background_results_wake_the_host() {
+        let mut engine = engine(None, at_once);
+        let woken = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = woken.clone();
+        engine.set_waker(move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+        });
+        engine.in_background(|| Arrival::HomeStills);
+        assert_eq!(woken.load(Ordering::SeqCst), 1);
     }
 
     #[test]

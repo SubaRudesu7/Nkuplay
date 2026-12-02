@@ -1,0 +1,23 @@
+using uniffi.nkuplay_protocol;
+
+namespace Nkuplay.Host;
+
+/// <summary>界面上的文字。现在只有简体中文；以后换成资源文件做多语言。</summary>
+internal static class Labels
+{
+    public static string Of(Page page) => page switch
+    {
+        Page.Home => "首页",
+        Page.Library => "媒体库",
+        Page.Schedule => "新番时间表",
+        Page.History => "观看历史",
+        _ => page.ToString(),
+    };
+
+    /// <summary>播到哪里，例如 <c>12:34</c>；一小时以上写成 <c>1:02:03</c>。</summary>
+    public static string Clock(double seconds, bool hours)
+    {
+        var time = TimeSpan.FromSeconds(Math.Max(0, Math.Floor(seconds)));
+        return hours ? $"{(int)time.TotalHours}:{time:mm\\:ss}" : $"{(int)time.TotalMinutes}:{time:ss}";
+    }
+}

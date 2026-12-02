@@ -1,0 +1,53 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Nkuplay 的 Windows 界面：WinUI 3，不打包（直接运行 exe），Windows App SDK 跟着应用一起发，
+       不用另装运行时。引擎是 Rust 的 nkuplay-ffi，构建前先编它、生成 C# 绑定。 -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.22621.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
+    <RootNamespace>Nkuplay</RootNamespace>
+    <AssemblyName>Nkuplay</AssemblyName>
+    <Platforms>x64</Platforms>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <UseWinUI>true</UseWinUI>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- 生成的绑定用到 unsafe。 -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RepoRoot>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..\..\'))</RepoRoot>
+    <Bindings>$(RepoRoot)target\bindings\csharp\</Bindings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.0" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.3231" />
+  </ItemGroup>
+
+  <!-- 播放器的细线图标（和以前 Bern 版用的同一套），放在 exe 旁边。 -->
+  <ItemGroup>
+    <Content Include="$(RepoRoot)resources\icons\*.svg" Link="Assets\Icons\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- 引擎和 libmpv 放在 exe 旁边。libmpv 不进仓库，没有时应用照样启动，只是播不了。 -->
+  <ItemGroup>
+    <None Include="$(RepoRoot)target\debug\nkuplay_ffi.dll" Link="nkuplay_ffi.dll" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+    <None Include="$(RepoRoot)third_party\libmpv\libmpv-2.dll" Link="libmpv-2.dll" CopyToOutputDirectory="PreserveNewest" Visible="false" Condition="Exists('$(RepoRoot)third_party\libmpv\libmpv-2.dll')" />
+  </ItemGroup>
+
+  <!-- 编 nkuplay-ffi、生成 C# 绑定（见 scripts\bindings.ps1），再把绑定编进来。
+       只改界面时可以加 -p:SkipEngine=true 跳过。 -->
+  <Target Name="BuildEngine" BeforeTargets="BeforeBuild" Condition="'$(SkipEngine)' != 'true'">
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File scripts\bindings.ps1 csharp" WorkingDirectory="$(RepoRoot)" />
+  </Target>
+  <Target Name="AddBindings" BeforeTargets="BeforeBuild" AfterTargets="BuildEngine">
+    <Error Condition="!Exists('$(Bindings)nkuplay_ffi.cs')" Text="没有 C# 绑定：先运行 scripts\bindings.ps1 csharp" />
+    <ItemGroup>
+      <Compile Include="$(Bindings)*.cs" />
+    </ItemGroup>
+  </Target>
+
+</Project>

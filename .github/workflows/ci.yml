@@ -1,6 +1,7 @@
-# 每次推送都检查 Rust 这部分：格式、clippy、测试，再生成各平台的绑定、用 Python 绑定跑一遍冒烟测试。
+# 每次推送都检查 Rust 这部分：格式、clippy、测试，再生成各平台的绑定、用 Python 绑定跑一遍冒烟测试，
+# 最后编一遍 Windows 界面。
 # 测试不需要 libmpv，也不需要弹弹play、TMDB 的凭证（凭证只在发版时由 secret 注入）。
-# Android、iOS 的交叉编译检查和 Windows 界面的构建以后再加。
+# Android、iOS 的交叉编译检查以后再加。
 
 name: CI
 
@@ -52,10 +53,12 @@ jobs:
         if: steps.bindgen-cs.outputs.cache-hit != 'true'
         run: cargo install uniffi-bindgen-cs --git https://github.com/NordSecurity/uniffi-bindgen-cs --tag "$env:UNIFFI_BINDGEN_CS" --root "$HOME\uniffi-bindgen-cs" --locked
 
+      # 后面编 Windows 界面时也要用它生成 C# 绑定。
+      - name: 把 uniffi-bindgen-cs 放进 PATH
+        run: Add-Content $env:GITHUB_PATH "$HOME\uniffi-bindgen-cs\bin"
+
       - name: 生成绑定
-        run: |
-          $env:PATH = "$HOME\uniffi-bindgen-cs\bin;$env:PATH"
-          ./scripts/bindings.ps1
+        run: ./scripts/bindings.ps1
 
       - uses: actions/setup-python@v5
         with:
@@ -63,6 +66,14 @@ jobs:
 
       - name: Python 冒烟测试
         run: python -I -X utf8 nkuplay-ffi/tests/smoke.py target/bindings/python
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      # 编前会再编一遍 nkuplay-ffi、生成 C# 绑定（工程里的 BuildEngine）。没有 libmpv 也能编。
+      - name: 编 Windows 界面
+        run: dotnet build apps/windows/Nkuplay/Nkuplay.csproj -c Debug -p:Platform=x64
 
       # 写界面时可以直接下载这一份，不用在本机生成。
       - name: 上传绑定

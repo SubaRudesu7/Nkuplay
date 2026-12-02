@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="Nkuplay.Views.HomeView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:views="using:Nkuplay.Views">
+
+    <ScrollViewer>
+        <StackPanel Padding="64,24,64,48" Spacing="16">
+            <Grid>
+                <TextBlock Text="继续播放" FontSize="22" FontWeight="SemiBold" VerticalAlignment="Center" />
+                <Button HorizontalAlignment="Right" Style="{StaticResource AccentButtonStyle}" Click="OnOpen">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon Glyph="&#xE8E5;" FontSize="14" />
+                        <TextBlock Text="打开文件" />
+                    </StackPanel>
+                </Button>
+            </Grid>
+
+            <TextBlock x:Name="Empty" Visibility="Collapsed" Opacity="0.6"
+                       Text="还没有看过的视频：把视频拖进窗口，或者点“打开文件”。" />
+
+            <!-- 继续播放的卡片：画面（离开时的、剧照或海报）、进度、番名和看到哪一集。 -->
+            <GridView x:Name="Recents" SelectionMode="None" IsItemClickEnabled="True" ItemClick="OnRecent">
+                <GridView.ItemTemplate>
+                    <DataTemplate x:DataType="views:RecentCard">
+                        <StackPanel Width="260" Spacing="2" Margin="0,0,8,12">
+                            <Grid Height="146" CornerRadius="6" Background="{ThemeResource ControlFillColorSecondaryBrush}">
+                                <Image Source="{x:Bind Picture}" Stretch="UniformToFill" />
+                                <Border VerticalAlignment="Bottom" Height="3" Background="{ThemeResource ControlStrongFillColorDisabledBrush}">
+                                    <Border HorizontalAlignment="Left" Width="{x:Bind BarWidth}" Background="{ThemeResource AccentFillColorDefaultBrush}" />
+                                </Border>
+                            </Grid>
+                            <TextBlock Text="{x:Bind Title}" FontWeight="SemiBold" Margin="0,8,0,0" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="{x:Bind Note}" FontSize="12" Opacity="0.7" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                    </DataTemplate>
+                </GridView.ItemTemplate>
+            </GridView>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

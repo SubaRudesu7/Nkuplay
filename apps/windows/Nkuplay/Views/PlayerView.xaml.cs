@@ -1,0 +1,553 @@
+using System.Runtime.InteropServices;
+using Microsoft.UI.Input;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using Nkuplay.Host;
+using uniffi.nkuplay_ffi;
+using uniffi.nkuplay_protocol;
+using Windows.System;
+using Windows.UI.Core;
+
+namespace Nkuplay.Views;
+
+/// <summary>
+/// 播放页：画面盖满窗口，上下栏压在画面上，一会儿不动就收起。播放、跳转、音量这些都发命令给引擎，
+/// 引擎再交给播放器；画面由播放内核直接画进 <see cref="SwapChainPanel"/>。
+/// </summary>
+public sealed partial class PlayerView : UserControl
+{
+    /// <summary>倍速菜单里的几档。</summary>
+    private static readonly double[] Speeds = [3.0, 2.0, 1.5, 1.25, 1.0, 0.75, 0.5];
+    /// <summary>按住快进键多久算长按。</summary>
+    private static readonly TimeSpan HoldAfter = TimeSpan.FromMilliseconds(400);
+
+    private EngineHost? engine;
+    private MainWindow? window;
+    private State? state;
+
+    /// <summary>挂给播放内核的面板接口；挂着时不为零。</summary>
+    private IntPtr panel;
+    private bool rendering;
+    private DateTime lastClock;
+    /// <summary>播放键现在显示的是“暂停”（在播）还是“播放”。</summary>
+    private bool? shownPlaying;
+
+    /// <summary>最后一次有操作的时刻；过了“控制栏停留”的秒数就收起上下栏。</summary>
+    private DateTime lastInput = DateTime.UtcNow;
+    private bool barsShown = true;
+    private bool overBar;
+    private int openFlyouts;
+    private bool seeking;
+
+    /// <summary>单击要等一个双击的时间，确认不是双击才暂停 / 继续。</summary>
+    private readonly DispatcherTimer tap = new();
+    /// <summary>快进键按下的时刻，和是不是已经算长按了。</summary>
+    private DateTime? holdSince;
+    private bool holding;
+    /// <summary>按状态更新控件时，控件的变化不当成用户的操作。</summary>
+    private bool updating;
+
+    public PlayerView()
+    {
+        InitializeComponent();
+        tap.Interval = TimeSpan.FromMilliseconds(GetDoubleClickTime());
+        tap.Tick += (_, _) =>
+        {
+            tap.Stop();
+            Send(new Command.TogglePlay());
+        };
+
+        Previous.Content = Icon("prev", 22);
+        Next.Content = Icon("next", 22);
+        // “弹”字图标：SVG 里的文字画不出来，用一个圆角框加一个字拼出来，和 danmaku.svg 一样。
+        DanmakuIcon.Content = new Grid
+        {
+            Width = 22,
+            Height = 22,
+            Children =
+            {
+                new Border
+                {
+                    Width = 20.8,
+                    Height = 17.1,
+                    CornerRadius = new CornerRadius(3),
+                    BorderThickness = new Thickness(1.6),
+                    BorderBrush = new SolidColorBrush(Microsoft.UI.Colors.White),
+                },
+                new TextBlock
+                {
+                    Text = "弹",
+                    FontSize = 11,
+                    FontFamily = new FontFamily("Microsoft YaHei"),
+                    Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                },
+            },
+        };
+        Volume.Content = Icon("volume", 22);
+        Fullscreen.Content = Icon("fullscreen", 22);
+        PlayPause.Content = Icon("pause", 26);
+        foreach (var speed in Speeds)
+        {
+            var item = new RadioMenuFlyoutItem { Text = $"{speed}×", GroupName = "speed", Tag = speed };
+            item.Click += (_, _) => Send(new Command.SetSpeed(speed));
+            SpeedMenu.Items.Add(item);
+        }
+
+        // 进度条：拖动时不跟着播放走，松开时跳过去。点在条上也是按下、松开。
+        Seek.AddHandler(PointerPressedEvent, new PointerEventHandler((_, _) => seeking = true), true);
+        Seek.AddHandler(PointerReleasedEvent, new PointerEventHandler((_, _) => EndSeek()), true);
+        Seek.AddHandler(PointerCaptureLostEvent, new PointerEventHandler((_, _) => EndSeek()), true);
+
+        RegisterPropertyChangedCallback(VisibilityProperty, (_, _) => OnShownChanged());
+    }
+
+    /// <summary>拖动窗口用的区域：顶栏空着的地方。</summary>
+    internal FrameworkElement DragRegion => DragArea;
+
+    internal void Attach(EngineHost engine, MainWindow window)
+    {
+        this.engine = engine;
+        this.window = window;
+        engine.PlaybackChanged += _ => UpdateClock(force: true);
+    }
+
+    /// <summary>窗口关闭时：放开画面。</summary>
+    internal void Release() => DetachVideo();
+
+    internal void FullscreenChanged(bool fullscreen)
+    {
+        Fullscreen.Content = Icon(fullscreen ? "exit_fullscreen" : "fullscreen", 22);
+        ToolTipService.SetToolTip(Fullscreen, fullscreen ? "退出全屏" : "全屏");
+        ToolTipService.SetToolTip(Back, fullscreen ? "退出全屏" : "返回");
+        // 全屏时窗口按钮不在了，顶栏右边不用再留位置。
+        CaptionInset.Width = new GridLength(fullscreen ? 0 : 138);
+    }
+
+    internal void Update(State state)
+    {
+        this.state = state;
+        if (!state.HasVideo)
+        {
+            return;
+        }
+        updating = true;
+        PlayTitle.Text = state.PlayTitle;
+        PlaySubtitle.Text = state.PlaySubtitle;
+        PlaySubtitle.Visibility = state.PlaySubtitle == "" ? Visibility.Collapsed : Visibility.Visible;
+        Previous.IsEnabled = state.HasPrevious;
+        Next.IsEnabled = state.HasNext;
+        DanmakuSwitch.IsOn = state.DanmakuVisible;
+        Speed.Content = state.SpeedText;
+        foreach (var item in SpeedMenu.Items.OfType<RadioMenuFlyoutItem>())
+        {
+            item.IsChecked = (double)item.Tag == state.Speed;
+        }
+        VolumeSlider.Value = state.Volume;
+        VolumeText.Text = $"{state.VolumePercent}";
+        Volume.Content = Icon(state.Muted ? "mute" : "volume", 22);
+
+        SkipButton.Visibility = state.SkipShown ? Visibility.Visible : Visibility.Collapsed;
+        SkipText.Text = state.SkipOutro ? "跳过片尾" : "跳过片头";
+        SkipLabel.Text = state.SkipLabel;
+        NextCard.Visibility = state.NextShown ? Visibility.Visible : Visibility.Collapsed;
+        NextLeft.Text = $"{state.NextLeft} 秒后播放";
+        NextCode.Text = state.NextCode;
+        NextTitle.Text = state.NextTitle;
+        NextTitle.Visibility = state.NextTitle == "" ? Visibility.Collapsed : Visibility.Visible;
+        FastToast.Visibility = state.Fast ? Visibility.Visible : Visibility.Collapsed;
+        FastText.Text = $"{state.HoldSpeed / 10.0:0.0}×";
+        updating = false;
+        UpdateClock(force: true);
+    }
+
+    // ——画面——
+
+    private void OnShownChanged()
+    {
+        if (Visibility == Visibility.Visible)
+        {
+            if (!rendering)
+            {
+                rendering = true;
+                CompositionTarget.Rendering += OnRendering;
+            }
+            lastInput = DateTime.UtcNow;
+            ShowBars(true);
+            AttachVideo();
+            // 刚显示出来时还不能拿焦点，等这一轮排版完。
+            DispatcherQueue.TryEnqueue(() => Focus(FocusState.Programmatic));
+        }
+        else
+        {
+            if (rendering)
+            {
+                rendering = false;
+                CompositionTarget.Rendering -= OnRendering;
+            }
+            DetachVideo();
+        }
+    }
+
+    private (uint Width, uint Height, double Scale) VideoSize()
+    {
+        var scale = XamlRoot?.RasterizationScale ?? 1.0;
+        return ((uint)Math.Round(Video.ActualWidth * scale), (uint)Math.Round(Video.ActualHeight * scale), scale);
+    }
+
+    private void AttachVideo()
+    {
+        if (panel != IntPtr.Zero || Visibility != Visibility.Visible)
+        {
+            return;
+        }
+        var (width, height, scale) = VideoSize();
+        if (width == 0 || height == 0)
+        {
+            // 还没排版：等 SizeChanged。
+            return;
+        }
+        panel = VideoSurface.Acquire(Video);
+        NkuplayFfiMethods.AttachSwapChainPanel((ulong)panel, width, height, scale);
+    }
+
+    private void DetachVideo()
+    {
+        if (panel == IntPtr.Zero)
+        {
+            return;
+        }
+        NkuplayFfiMethods.DetachVideo();
+        VideoSurface.Release(panel);
+        panel = IntPtr.Zero;
+    }
+
+    private void OnVideoSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (panel == IntPtr.Zero)
+        {
+            AttachVideo();
+            return;
+        }
+        var (width, height, scale) = VideoSize();
+        NkuplayFfiMethods.ResizeVideo(width, height, scale);
+    }
+
+    /// <summary>每次屏幕刷新：让内核画一帧；每 0.1 秒更新一次时间、看要不要收起上下栏。</summary>
+    private void OnRendering(object? sender, object e)
+    {
+        NkuplayFfiMethods.Frame();
+        UpdateClock(force: false);
+    }
+
+    // ——进度和时间——
+
+    private void UpdateClock(bool force)
+    {
+        var now = DateTime.UtcNow;
+        if (!force && now - lastClock < TimeSpan.FromMilliseconds(100))
+        {
+            return;
+        }
+        lastClock = now;
+        if (engine is null || state is null)
+        {
+            return;
+        }
+        var playback = engine.Playback;
+        var duration = (playback.DurationMs ?? 0) / 1000.0;
+        // 两次报告之间按倍速自己往前推。
+        var position = playback.PositionMs / 1000.0;
+        if (playback.Phase == PlayPhase.Playing)
+        {
+            var speed = state.Fast ? state.HoldSpeed / 10.0 : state.Speed;
+            position += (now - engine.PlaybackAt).TotalSeconds * speed;
+        }
+        if (duration > 0)
+        {
+            position = Math.Min(position, duration);
+        }
+        var hours = duration >= 3600;
+        TimeAt.Text = Labels.Clock(position, hours);
+        TimeTotal.Text = $" / {Labels.Clock(duration, hours)}";
+        if (!seeking)
+        {
+            Seek.Value = duration > 0 ? position / duration : 0;
+        }
+        var playing = playback.Phase is PlayPhase.Playing or PlayPhase.Buffering;
+        if (playing != shownPlaying)
+        {
+            shownPlaying = playing;
+            PlayPause.Content = Icon(playing ? "pause" : "play", 26);
+            ToolTipService.SetToolTip(PlayPause, playing ? "暂停" : "播放");
+        }
+
+        // 一会儿不动就收起上下栏；指针在栏上、弹出层开着、正在拖进度条时不收。
+        var stay = TimeSpan.FromSeconds(Math.Max(1, state.BarStay));
+        var busy = overBar || openFlyouts > 0 || seeking;
+        if (barsShown && !busy && now - lastInput > stay)
+        {
+            ShowBars(false);
+        }
+    }
+
+    private void EndSeek()
+    {
+        if (!seeking)
+        {
+            return;
+        }
+        seeking = false;
+        Send(new Command.Seek(Seek.Value));
+    }
+
+    private void ShowBars(bool shown)
+    {
+        barsShown = shown;
+        foreach (var bar in new FrameworkElement[] { TopBar, BottomBar })
+        {
+            bar.Opacity = shown ? 1 : 0;
+            bar.IsHitTestVisible = shown;
+        }
+    }
+
+    private void Active()
+    {
+        lastInput = DateTime.UtcNow;
+        if (!barsShown)
+        {
+            ShowBars(true);
+        }
+    }
+
+    private void OnPointerMoved(object sender, PointerRoutedEventArgs e) => Active();
+
+    private void OnBarEntered(object sender, PointerRoutedEventArgs e) => overBar = true;
+
+    private void OnBarExited(object sender, PointerRoutedEventArgs e) => overBar = false;
+
+    /// <summary>弹出层跟着窗口的深浅（默认跟随系统），不跟着深色的底栏。</summary>
+    private void OnFlyoutOpening(object? sender, object e)
+    {
+        openFlyouts++;
+        var theme = (window?.Content as FrameworkElement)?.ActualTheme ?? ElementTheme.Default;
+        var style = (Type type) => new Style(type) { Setters = { new Setter(RequestedThemeProperty, theme) } };
+        switch (sender)
+        {
+            case MenuFlyout menu:
+                menu.MenuFlyoutPresenterStyle = style(typeof(MenuFlyoutPresenter));
+                break;
+            case Flyout flyout:
+                flyout.FlyoutPresenterStyle = style(typeof(FlyoutPresenter));
+                break;
+        }
+    }
+
+    private void OnFlyoutClosed(object? sender, object e)
+    {
+        openFlyouts = Math.Max(0, openFlyouts - 1);
+        Active();
+        Focus(FocusState.Programmatic);
+    }
+
+    // ——按钮——
+
+    private void Send(Command command) => engine?.Send(command);
+
+    private void OnBack(object sender, RoutedEventArgs e)
+    {
+        // 全屏时“返回”先只退出全屏，再按一次才回首页。
+        if (window?.IsFullscreen == true)
+        {
+            window.SetFullscreen(false);
+        }
+        else
+        {
+            Send(new Command.Close());
+        }
+    }
+
+    private void OnPrevious(object sender, RoutedEventArgs e) => Send(new Command.PlayPrevious());
+
+    private void OnNext(object sender, RoutedEventArgs e) => Send(new Command.PlayNext());
+
+    private void OnCancelNext(object sender, RoutedEventArgs e) => Send(new Command.CancelNext());
+
+    private void OnPlayPause(object sender, RoutedEventArgs e) => Send(new Command.TogglePlay());
+
+    private void OnToggleDanmaku(object sender, RoutedEventArgs e) => Send(new Command.ToggleDanmaku());
+
+    private void OnDanmakuSwitched(object sender, RoutedEventArgs e)
+    {
+        if (!updating && state is not null && DanmakuSwitch.IsOn != state.DanmakuVisible)
+        {
+            Send(new Command.ToggleDanmaku());
+        }
+    }
+
+    private void OnVolumeChanged(object sender, RangeBaseValueChangedEventArgs e)
+    {
+        if (!updating)
+        {
+            Send(new Command.SetVolume(e.NewValue));
+        }
+    }
+
+    private void OnFullscreen(object sender, RoutedEventArgs e) => ToggleFullscreen();
+
+    private void OnSkipPart(object sender, RoutedEventArgs e) => Send(new Command.SkipPart());
+
+    private void ToggleFullscreen() => window?.SetFullscreen(!window.IsFullscreen);
+
+    // ——画面上的手势——
+
+    private void OnTapped(object sender, TappedRoutedEventArgs e)
+    {
+        Active();
+        Focus(FocusState.Pointer);
+        tap.Stop();
+        tap.Start();
+    }
+
+    private void OnDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+    {
+        tap.Stop();
+        ToggleFullscreen();
+    }
+
+    private void OnRightTapped(object sender, RightTappedRoutedEventArgs e)
+    {
+        var playing = engine?.Playback.Phase is PlayPhase.Playing or PlayPhase.Buffering;
+        var menu = new MenuFlyout();
+        menu.Opening += OnFlyoutOpening;
+        menu.Closed += OnFlyoutClosed;
+        void Add(string text, string glyph, Action act)
+        {
+            var item = new MenuFlyoutItem { Text = text, Icon = new FontIcon { Glyph = glyph } };
+            item.Click += (_, _) => act();
+            menu.Items.Add(item);
+        }
+        Add(playing ? "暂停" : "播放", playing ? "" : "", () => Send(new Command.TogglePlay()));
+        Add("切换全屏", "", ToggleFullscreen);
+        menu.Items.Add(new MenuFlyoutSeparator());
+        Add("打开…", "", () => _ = window?.PickAndOpenAsync());
+        Add("返回", "", () => Send(new Command.Close()));
+        menu.ShowAt(Gestures, e.GetPosition(Gestures));
+    }
+
+    // ——快捷键，按设置里的——
+
+    /// <summary>窗口先收到按键（不管焦点在哪），播放页开着时交给这里。</summary>
+    internal void HandleKeyDown(KeyRoutedEventArgs e)
+    {
+        if (state is null || !state.HasVideo)
+        {
+            return;
+        }
+        var keys = state.Keys;
+        bool Down(VirtualKey key) =>
+            InputKeyboardSource.GetKeyStateForCurrentThread(key).HasFlag(CoreVirtualKeyStates.Down);
+        var (control, alt, shift) = (Down(VirtualKey.Control), Down(VirtualKey.Menu), Down(VirtualKey.Shift));
+        bool Is(string shortcut) => Shortcut.Parse(shortcut)?.Matches(e.Key, control, alt, shift) == true;
+        var repeat = e.KeyStatus.WasKeyDown;
+
+        // 快进键：点一下快进一步，按住是长按快进（默认是同一个键）。左右键不叫出上下栏。
+        if (Is(keys.Hold))
+        {
+            holdSince ??= DateTime.UtcNow;
+            if (!holding && (Is(keys.Hold) && !Is(keys.Forward) || DateTime.UtcNow - holdSince > HoldAfter))
+            {
+                holding = true;
+                Send(new Command.SetFast(true));
+            }
+            e.Handled = true;
+            return;
+        }
+        Command? command = null;
+        var quiet = false;
+        if (Is(keys.Forward))
+        {
+            (command, quiet) = (new Command.SeekSteps(1), true);
+        }
+        else if (Is(keys.Rewind))
+        {
+            (command, quiet) = (new Command.SeekSteps(-1), true);
+        }
+        else if (repeat && !Is(keys.Louder) && !Is(keys.Quieter))
+        {
+            // 除了音量，别的键按住不放时只算一次。
+            e.Handled = true;
+            return;
+        }
+        else if (Is(keys.Play)) command = new Command.TogglePlay();
+        else if (Is(keys.Previous)) command = new Command.PlayPrevious();
+        else if (Is(keys.Next)) command = new Command.PlayNext();
+        else if (Is(keys.Skip)) command = new Command.SkipAhead();
+        else if (Is(keys.Faster)) command = new Command.NudgeSpeed(0.1);
+        else if (Is(keys.Slower)) command = new Command.NudgeSpeed(-0.1);
+        else if (Is(keys.NormalSpeed)) command = new Command.SetSpeed(1.0);
+        else if (Is(keys.Louder)) command = new Command.NudgeVolume(0.05);
+        else if (Is(keys.Quieter)) command = new Command.NudgeVolume(-0.05);
+        else if (Is(keys.Mute)) command = new Command.ToggleMute();
+        else if (Is(keys.Danmaku)) command = new Command.ToggleDanmaku();
+        else if (Is(keys.Subtitle)) command = new Command.CycleSubtitle();
+        else if (Is(keys.Audio)) command = new Command.CycleAudio();
+        else if (Is(keys.Fullscreen)) ToggleFullscreen();
+        else if (Is(keys.ExitFullscreen) && window?.IsFullscreen == true) window.SetFullscreen(false);
+        else return;
+
+        if (command is not null)
+        {
+            Send(command);
+        }
+        if (!quiet)
+        {
+            Active();
+        }
+        e.Handled = true;
+    }
+
+    internal void HandleKeyUp(KeyRoutedEventArgs e)
+    {
+        if (state is null || holdSince is null || Shortcut.Parse(state.Keys.Hold)?.Key != e.Key)
+        {
+            return;
+        }
+        holdSince = null;
+        if (holding)
+        {
+            holding = false;
+            Send(new Command.SetFast(false));
+        }
+        else if (state.Keys.Forward == state.Keys.Hold)
+        {
+            // 没按到长按就松开了：是点了一下快进。
+            Send(new Command.SeekSteps(1));
+        }
+        e.Handled = true;
+    }
+
+    // ——图标——
+
+    private static readonly Dictionary<string, SvgImageSource> Icons = [];
+
+    /// <summary>播放器的细线图标（白色，放在 exe 旁边的 Assets\Icons）。</summary>
+    private static Image Icon(string name, double size)
+    {
+        if (!Icons.TryGetValue(name, out var source))
+        {
+            var path = Path.Combine(AppContext.BaseDirectory, "Assets", "Icons", name + ".svg");
+            source = new SvgImageSource(new Uri(path));
+            Icons[name] = source;
+        }
+        return new Image { Source = source, Width = size, Height = size };
+    }
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDoubleClickTime();
+}

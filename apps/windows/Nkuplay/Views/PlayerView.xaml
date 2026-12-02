@@ -1,0 +1,138 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="Nkuplay.Views.PlayerView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    IsTabStop="True">
+
+    <Grid x:Name="Root" Background="Black" PointerMoved="OnPointerMoved">
+        <!-- 画面：libmpv 在它自己的线程上画进这个面板，弹幕也画在画面上。 -->
+        <SwapChainPanel x:Name="Video" SizeChanged="OnVideoSizeChanged" />
+
+        <!-- 盖在画面上的透明一层：单击暂停 / 继续，双击全屏，右键菜单。 -->
+        <Border x:Name="Gestures" Background="Transparent"
+                Tapped="OnTapped" DoubleTapped="OnDoubleTapped" RightTapped="OnRightTapped" />
+
+        <!-- 顶栏：返回、番名和集名；空着的地方可以拖动窗口。底下一层从上往下渐隐的暗色。 -->
+        <Grid x:Name="TopBar" VerticalAlignment="Top" Height="64" RequestedTheme="Dark"
+              PointerEntered="OnBarEntered" PointerExited="OnBarExited">
+            <Grid.OpacityTransition>
+                <ScalarTransition Duration="0:0:0.2" />
+            </Grid.OpacityTransition>
+            <Grid.Background>
+                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                    <GradientStop Color="#B3000000" Offset="0" />
+                    <GradientStop Color="#00000000" Offset="1" />
+                </LinearGradientBrush>
+            </Grid.Background>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition x:Name="CaptionInset" Width="138" />
+            </Grid.ColumnDefinitions>
+            <Button x:Name="Back" Grid.Column="0" Style="{StaticResource BarButton}" Margin="20,0,12,0"
+                    VerticalAlignment="Center" Click="OnBack" ToolTipService.ToolTip="返回">
+                <FontIcon Glyph="&#xE72B;" FontSize="18" />
+            </Button>
+            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                <TextBlock x:Name="PlayTitle" FontSize="16" FontWeight="Bold" TextTrimming="CharacterEllipsis" MaxWidth="900" />
+                <TextBlock x:Name="PlaySubtitle" FontSize="12" TextTrimming="CharacterEllipsis" MaxWidth="900" />
+            </StackPanel>
+            <Border x:Name="DragArea" Grid.Column="2" Background="Transparent" />
+        </Grid>
+
+        <!-- 底栏：进度条；左边上一话、播放、下一话、时间，右边弹幕开关、倍速、音量、全屏。 -->
+        <Grid x:Name="BottomBar" VerticalAlignment="Bottom" Padding="24,10,24,10" RowSpacing="2" RequestedTheme="Dark"
+              PointerEntered="OnBarEntered" PointerExited="OnBarExited">
+            <Grid.OpacityTransition>
+                <ScalarTransition Duration="0:0:0.2" />
+            </Grid.OpacityTransition>
+            <Grid.Background>
+                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                    <GradientStop Color="#00000000" Offset="0" />
+                    <GradientStop Color="#B3000000" Offset="1" />
+                </LinearGradientBrush>
+            </Grid.Background>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <Slider x:Name="Seek" Grid.Row="0" Minimum="0" Maximum="1" StepFrequency="0.0001"
+                    IsThumbToolTipEnabled="False" AllowFocusOnInteraction="False" IsTabStop="False" />
+
+            <Grid Grid.Row="1">
+                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                    <Button x:Name="Previous" Style="{StaticResource BarButton}" Click="OnPrevious" ToolTipService.ToolTip="上一话" />
+                    <Button x:Name="PlayPause" Style="{StaticResource BarButton}" Height="38" MinWidth="38" Click="OnPlayPause" />
+                    <Button x:Name="Next" Style="{StaticResource BarButton}" Click="OnNext" ToolTipService.ToolTip="下一话" />
+                    <StackPanel Orientation="Horizontal" Margin="10,0,0,0" VerticalAlignment="Center">
+                        <TextBlock x:Name="TimeAt" FontSize="13" FontWeight="Bold" Text="0:00" />
+                        <TextBlock x:Name="TimeTotal" FontSize="13" Opacity="0.7" Text=" / 0:00" />
+                    </StackPanel>
+                </StackPanel>
+
+                <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <!-- 弹幕开关：“弹”字图标和开关，点哪个都切换。 -->
+                    <Button x:Name="DanmakuIcon" Style="{StaticResource BarButton}" Click="OnToggleDanmaku" ToolTipService.ToolTip="弹幕" />
+                    <ToggleSwitch x:Name="DanmakuSwitch" OnContent="" OffContent="" MinWidth="0" Width="44"
+                                  AllowFocusOnInteraction="False" IsTabStop="False" Toggled="OnDanmakuSwitched" />
+                    <DropDownButton x:Name="Speed" Background="Transparent" BorderThickness="0" FontWeight="Bold" Height="34"
+                                    AllowFocusOnInteraction="False" IsTabStop="False" Margin="6,0,0,0">
+                        <DropDownButton.Flyout>
+                            <MenuFlyout x:Name="SpeedMenu" Placement="Top" Opening="OnFlyoutOpening" Closed="OnFlyoutClosed" />
+                        </DropDownButton.Flyout>
+                    </DropDownButton>
+                    <Button x:Name="Volume" Style="{StaticResource BarButton}" ToolTipService.ToolTip="音量">
+                        <Button.Flyout>
+                            <Flyout x:Name="VolumeFlyout" Placement="Top" Opening="OnFlyoutOpening" Closed="OnFlyoutClosed">
+                                <StackPanel Spacing="6" Width="44" HorizontalAlignment="Center">
+                                    <TextBlock x:Name="VolumeText" FontSize="12" HorizontalAlignment="Center" />
+                                    <Slider x:Name="VolumeSlider" Orientation="Vertical" Height="120" Minimum="0" Maximum="1"
+                                            StepFrequency="0.01" HorizontalAlignment="Center" IsThumbToolTipEnabled="False"
+                                            ValueChanged="OnVolumeChanged" />
+                                </StackPanel>
+                            </Flyout>
+                        </Button.Flyout>
+                    </Button>
+                    <Button x:Name="Fullscreen" Style="{StaticResource BarButton}" Click="OnFullscreen" />
+                </StackPanel>
+            </Grid>
+        </Grid>
+
+        <!-- 片头片尾：左下角“跳过片头 到 2:09”。 -->
+        <Button x:Name="SkipButton" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="24,0,0,120"
+                Visibility="Collapsed" Click="OnSkipPart" RequestedTheme="Dark" AllowFocusOnInteraction="False">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <TextBlock x:Name="SkipText" />
+                <TextBlock x:Name="SkipLabel" Opacity="0.7" />
+            </StackPanel>
+        </Button>
+
+        <!-- 播完一集：右下角下一话倒计时。 -->
+        <Border x:Name="NextCard" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,24,120"
+                Visibility="Collapsed" Width="300" Padding="16,14" CornerRadius="8"
+                Background="{ThemeResource AcrylicInAppFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource SurfaceStrokeColorFlyoutBrush}" BorderThickness="1">
+            <StackPanel Spacing="6">
+                <TextBlock x:Name="NextLeft" FontSize="12" Opacity="0.7" />
+                <TextBlock x:Name="NextCode" FontWeight="Bold" />
+                <TextBlock x:Name="NextTitle" TextTrimming="CharacterEllipsis" />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button Style="{StaticResource AccentButtonStyle}" Content="马上播放" Click="OnNext" AllowFocusOnInteraction="False" />
+                    <Button Content="取消" Click="OnCancelNext" AllowFocusOnInteraction="False" />
+                </StackPanel>
+            </StackPanel>
+        </Border>
+
+        <!-- 按住长按快进时，画面中间偏上提示一下。 -->
+        <Border x:Name="FastToast" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,72,0,0"
+                Visibility="Collapsed" Padding="14,8" CornerRadius="16" Background="#99000000" RequestedTheme="Dark">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <FontIcon Glyph="&#xEB9D;" FontSize="14" />
+                <TextBlock x:Name="FastText" />
+            </StackPanel>
+        </Border>
+    </Grid>
+</UserControl>

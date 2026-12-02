@@ -152,24 +152,25 @@ pub fn set_muted(muted: bool) {
     let _ = muted;
 }
 
-/// 以后画面画进 `target`，`width` × `height` 是它的像素尺寸；挂上新的就放开旧的。
-pub fn attach(target: Surface, width: u32, height: u32) {
+/// 以后画面画进 `target`，`width` × `height` 是它的像素尺寸，`scale` 是显示缩放（像素 / DIP，
+/// 100% 时为 1）；挂上新的就放开旧的。
+pub fn attach(target: Surface, width: u32, height: u32, scale: f64) {
     #[cfg(windows)]
     if let Some(kernel) = kernel::get() {
-        kernel.attach(target, width, height);
+        kernel.attach(target, width, height, scale);
     }
     #[cfg(not(windows))]
-    let _ = (target, width, height);
+    let _ = (target, width, height, scale);
 }
 
-/// 表面的像素尺寸变了。
-pub fn resize(width: u32, height: u32) {
+/// 表面的像素尺寸或显示缩放变了。
+pub fn resize(width: u32, height: u32, scale: f64) {
     #[cfg(windows)]
     if let Some(kernel) = kernel::get() {
-        kernel.resize(width, height);
+        kernel.resize(width, height, scale);
     }
     #[cfg(not(windows))]
-    let _ = (width, height);
+    let _ = (width, height, scale);
 }
 
 /// 放开表面；内核丢掉交换链以后才返回，之后界面就可以释放表面了。

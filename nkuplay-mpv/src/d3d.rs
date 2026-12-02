@@ -12,9 +12,9 @@ use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_ALPHA_MODE_IGNORE, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_UNKNOWN, DXGI_SAMPLE_DESC,
 };
 use windows::Win32::Graphics::Dxgi::{
-    DXGI_PRESENT, DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG,
-    DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIDevice, IDXGIFactory2,
-    IDXGIOutput, IDXGISwapChain1,
+    DXGI_MATRIX_3X2_F, DXGI_PRESENT, DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1,
+    DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT,
+    IDXGIDevice, IDXGIFactory2, IDXGIOutput, IDXGISwapChain1, IDXGISwapChain2,
 };
 use windows::core::Interface;
 
@@ -66,15 +66,20 @@ pub struct Surface {
     height: u32,
     /// 直接画进窗口：呈现时等垂直同步，免得画面撕裂。
     vsync: bool,
+    /// 交给 XAML 面板的：面板按 DIP 摆，缓冲区按像素，要按显示缩放缩回去。
+    panel: bool,
+    scale: f64,
 }
 
 impl Surface {
     /// 为 `target` 创建 `width` × `height` 像素的交换链；界面在挂上期间保证它存活。
+    /// `scale` 是显示缩放（像素 / DIP），只对 XAML 面板有用。
     pub fn attach(
         device: &ID3D11Device,
         target: crate::Surface,
         width: u32,
         height: u32,
+        scale: f64,
     ) -> Result<Self, String> {
         let (width, height) = (width.max(1), height.max(1));
         let describe = |error: windows::core::Error| format!("no swap chain: {error}");
@@ -128,16 +133,44 @@ impl Surface {
                 ));
             }
         }
-        Ok(Self {
+        let mut surface = Self {
             chain,
             width,
             height,
             vsync: matches!(target, crate::Surface::Window(_)),
-        })
+            panel: matches!(target, crate::Surface::SwapChainPanel(_)),
+            scale: 1.0,
+        };
+        surface.set_scale(scale);
+        Ok(surface)
     }
 
-    /// 跟随视图的新尺寸。返回尺寸是否真的变了。
-    pub fn resize(&mut self, width: u32, height: u32) -> Result<bool, String> {
+    /// 面板按 DIP 摆放交换链，缓冲区却是像素：不缩回去的话，缩放 150% 时画面会大出面板。
+    fn set_scale(&mut self, scale: f64) {
+        let scale = if scale.is_finite() && scale > 0.0 {
+            scale
+        } else {
+            1.0
+        };
+        if !self.panel || (scale - self.scale).abs() < 1e-6 {
+            return;
+        }
+        let inverse = DXGI_MATRIX_3X2_F {
+            _11: (1.0 / scale) as f32,
+            _22: (1.0 / scale) as f32,
+            ..Default::default()
+        };
+        // SAFETY: 对一个存活交换链的普通 COM 调用。设不上（系统太旧）就按原样显示。
+        if let Ok(chain) = self.chain.cast::<IDXGISwapChain2>()
+            && unsafe { chain.SetMatrixTransform(&inverse) }.is_ok()
+        {
+            self.scale = scale;
+        }
+    }
+
+    /// 跟随视图的新尺寸和显示缩放。返回尺寸是否真的变了。
+    pub fn resize(&mut self, width: u32, height: u32, scale: f64) -> Result<bool, String> {
+        self.set_scale(scale);
         let (width, height) = (width.max(1), height.max(1));
         if (width, height) == (self.width, self.height) {
             return Ok(false);

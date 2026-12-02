@@ -144,22 +144,33 @@ pub fn player_version() -> Option<String> {
 }
 
 /// 以后画面画进 XAML 的 `SwapChainPanel`：`panel` 是它的 `ISwapChainPanelNative` 指针，
-/// `width` × `height` 是它的像素尺寸。挂上期间界面保证面板存活，并且能从别的线程调用。
+/// `width` × `height` 是它的像素尺寸，`scale` 是显示缩放（`XamlRoot.RasterizationScale`）。
+/// 挂上期间界面保证面板存活，并且能从别的线程调用。
 #[uniffi::export]
-pub fn attach_swap_chain_panel(panel: u64, width: u32, height: u32) {
-    nkuplay_mpv::attach(nkuplay_mpv::Surface::SwapChainPanel(panel), width, height);
+pub fn attach_swap_chain_panel(panel: u64, width: u32, height: u32, scale: f64) {
+    nkuplay_mpv::attach(
+        nkuplay_mpv::Surface::SwapChainPanel(panel),
+        width,
+        height,
+        scale,
+    );
 }
 
 /// 以后画面画进一个 Win32 窗口（`HWND`）的客户区。
 #[uniffi::export]
 pub fn attach_window(window: i64, width: u32, height: u32) {
-    nkuplay_mpv::attach(nkuplay_mpv::Surface::Window(window as isize), width, height);
+    nkuplay_mpv::attach(
+        nkuplay_mpv::Surface::Window(window as isize),
+        width,
+        height,
+        1.0,
+    );
 }
 
-/// 显示视频的表面换了像素尺寸。
+/// 显示视频的表面换了像素尺寸或显示缩放。
 #[uniffi::export]
-pub fn resize_video(width: u32, height: u32) {
-    nkuplay_mpv::resize(width, height);
+pub fn resize_video(width: u32, height: u32, scale: f64) {
+    nkuplay_mpv::resize(width, height, scale);
 }
 
 /// 放开显示视频的表面；返回后界面就可以释放它了。

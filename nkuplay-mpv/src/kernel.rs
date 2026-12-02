@@ -54,10 +54,12 @@ enum Message {
         target: crate::Surface,
         width: u32,
         height: u32,
+        scale: f64,
     },
     Resize {
         width: u32,
         height: u32,
+        scale: f64,
     },
     Detach {
         done: Sender<()>,
@@ -244,16 +246,21 @@ impl MpvKernel {
     }
 
     /// 以后画面画进 `target`，`width` × `height` 是它的像素尺寸。挂上新的就放开旧的。
-    pub fn attach(&self, target: crate::Surface, width: u32, height: u32) {
+    pub fn attach(&self, target: crate::Surface, width: u32, height: u32, scale: f64) {
         self.send(Message::Attach {
             target,
             width,
             height,
+            scale,
         });
     }
 
-    pub fn resize(&self, width: u32, height: u32) {
-        self.send(Message::Resize { width, height });
+    pub fn resize(&self, width: u32, height: u32, scale: f64) {
+        self.send(Message::Resize {
+            width,
+            height,
+            scale,
+        });
     }
 
     /// 放开表面，等内核线程丢掉交换链才返回：返回后界面就可以释放它了。
@@ -459,10 +466,11 @@ impl Worker {
                 target,
                 width,
                 height,
+                scale,
             } => {
                 // 先放开上一个表面的交换链，再创建这一个。
                 self.shown = None;
-                match Surface::attach(&self.device, target, width, height) {
+                match Surface::attach(&self.device, target, width, height, scale) {
                     Ok(surface) => {
                         self.shown = Some(surface);
                         self.canvas = (width, height);
@@ -471,10 +479,14 @@ impl Worker {
                     Err(reason) => eprintln!("nkuplay-mpv: {reason}"),
                 }
             }
-            Message::Resize { width, height } => {
+            Message::Resize {
+                width,
+                height,
+                scale,
+            } => {
                 if let Some(surface) = &mut self.shown {
                     self.canvas = (width, height);
-                    match surface.resize(width, height) {
+                    match surface.resize(width, height, scale) {
                         Ok(changed) => self.redraw |= changed,
                         Err(reason) => eprintln!("nkuplay-mpv: {reason}"),
                     }

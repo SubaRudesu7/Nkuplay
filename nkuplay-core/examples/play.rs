@@ -155,7 +155,7 @@ mod windows_main {
             WM_SIZE => {
                 let width = (lparam.0 & 0xFFFF) as u32;
                 let height = ((lparam.0 >> 16) & 0xFFFF) as u32;
-                nkuplay_mpv::resize(width, height);
+                nkuplay_mpv::resize(width, height, 1.0);
                 LRESULT(0)
             }
             WM_KEYDOWN => {
@@ -254,6 +254,7 @@ mod windows_main {
             Surface::Window(window.0 as isize),
             (client.right - client.left) as u32,
             (client.bottom - client.top) as u32,
+            1.0,
         );
         send(Command::OpenFile {
             file: MediaSource::file(&video),

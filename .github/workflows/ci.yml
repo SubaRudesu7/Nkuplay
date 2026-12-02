@@ -1,12 +1,16 @@
-# 每次推送都检查 Rust 这部分：格式、clippy、测试，再生成各平台的绑定、用 Python 绑定跑一遍冒烟测试，
-# 最后编一遍 Windows 界面。
+# 每个 PR（包括别人从 fork 提的）和合进 main 以后都检查一遍：格式、clippy、测试，再生成各平台的绑定、
+# 用 Python 绑定跑一遍冒烟测试，最后编一遍 Windows 界面。PR 的检查在合并之前跑，main 的规则要求它通过。
+# fork 来的 PR 拿不到 secret、令牌只读，所以这里不能用凭证。
 # 测试不需要 libmpv，也不需要弹弹play、TMDB 的凭证（凭证只在发版时由 secret 注入）。
 # Android、iOS 的交叉编译检查以后再加。
 
 name: CI
 
 on:
+  # 只在 main 上：分支的推送由 PR 触发，不然自己的 PR 每推一次跑两遍。
   push:
+    branches: [main]
+  pull_request:
   workflow_dispatch:
 
 concurrency:

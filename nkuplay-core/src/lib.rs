@@ -8,7 +8,9 @@ mod library;
 mod library_page;
 mod naming;
 mod picture;
+mod playback;
 mod player;
+pub mod runtime;
 mod settings;
 mod shin;
 pub mod shortcut;
@@ -23,8 +25,8 @@ use nkuplay_protocol::{
     AfterEnd, Amount, Appearance, Aspect, Backdrop, BarStay, CommandError, DanmakuFont,
     DanmakuStatus, DayChip, DetailComment, DetailEpisode, DetailFact, DetailGroup, DetailScore,
     DetailTag, Effect, Fill, Folder, HeroDot, HoldRate, HomeMark, KeyAction, LibraryFilter,
-    LibrarySort, Link, MediaSource, Page, Recent, Section, SeekStep, Series, ShinAnime, ShinStatus,
-    SkipMode, State, Toggle, Upscale, Weekday,
+    LibrarySort, Link, MediaSource, Page, PlayPhase, Playback, Recent, Section, SeekStep, Series,
+    ShinAnime, ShinStatus, SkipMode, State, Toggle, Upscale, Weekday,
 };
 use shin::Season;
 use std::collections::{HashMap, HashSet};
@@ -291,10 +293,21 @@ pub struct NkuplayEngine {
     settings_folder: Option<PathBuf>,
     /// 播放页要记着的。
     play: player::Play,
+    /// 控制的播放器，和它最后报的状态。
+    player: Box<dyn playback::Player>,
+    playback: Playback,
+    /// 打开着视频时，下一次读位置（每秒）和记进度（每 5 秒）的时刻。
+    next_tick: Option<Instant>,
+    next_record: Option<Instant>,
 }
 
 /// 上一次跳转之后多久以内，连按方向键接着上一次的目标算。
 const SKIP_CHAIN: Duration = Duration::from_millis(1500);
+
+/// 打开着视频时多久读一次位置：片头片尾按钮、自动跳过、播完以后都靠它。
+const TICK_EVERY: Duration = Duration::from_secs(1);
+/// 播放时多久记一次看到哪里。
+const RECORD_EVERY: Duration = Duration::from_secs(5);
 
 /// 总时长 `duration_ms` 的 `fraction` 处是多少毫秒；比例不是数或总时长未知时为空。
 fn point_of(fraction: f64, duration_ms: Option<i64>) -> Option<i64> {
@@ -383,6 +396,64 @@ impl NkuplayEngine {
     pub fn set_waker(&mut self, wake: impl Fn() + Send + Sync + 'static) {
         self.waker = Some(Arc::new(wake));
     }
+
+    /// 播放器最后报的状态。
+    pub fn playback(&self) -> &Playback {
+        &self.playback
+    }
+
+    /// 以后播放器的状态变了就交给 `observer`（在别的线程上调用）；宿主把它转回引擎线程，
+    /// 再交给 [`Self::observe_player`]。
+    pub fn watch_player(&self, observer: impl Fn(playback::Observation) + Send + 'static) {
+        self.player.observe(Box::new(observer));
+    }
+
+    /// 收下播放器报的状态。暂停和播完时记一次看到哪里。没有打开视频时不收：
+    /// 关掉以后播放器可能还会报一次旧的。
+    pub fn observe_player(&mut self, observation: &playback::Observation, now: Instant) {
+        if !self.state.has_video {
+            return;
+        }
+        let before = self.playback.phase;
+        self.playback = playback::playback_of(observation);
+        let stopped = matches!(self.playback.phase, PlayPhase::Paused | PlayPhase::Ended);
+        if stopped && self.playback.phase != before {
+            self.record_progress_at(now);
+        }
+    }
+
+    /// 宿主最晚在这个时刻调用 [`Self::run_timers`]；没有要定时做的事时为空。
+    pub fn next_timer(&self) -> Option<Instant> {
+        match (self.next_tick, self.next_record) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
+    /// 做到了时候的定时的事：每秒读一次位置，播放时每 5 秒记一次看到哪里。
+    pub fn run_timers(&mut self, now: Instant) {
+        if self.next_tick.is_some_and(|at| at <= now) {
+            self.next_tick = Some(now + TICK_EVERY);
+            let (position, duration) = (self.playback.position_ms, self.playback.duration_ms);
+            self.tick_at(position, duration);
+        }
+        // 上面可能换了片（下一话）或关了播放页，所以重新看一遍。
+        if self.next_record.is_some_and(|at| at <= now) {
+            self.next_record = Some(now + RECORD_EVERY);
+            if self.playback.playing() {
+                self.record_progress_at(now);
+            }
+        }
+    }
+
+    /// 应用要退出了：记下看到哪里、留下画面，然后关掉播放器。
+    pub fn stop(&mut self) {
+        if self.state.has_video {
+            self.record_progress_at(Instant::now());
+            self.take_shot();
+        }
+        self.player.shutdown();
+    }
 }
 
 /// 弹弹play 和 TMDB 的几样资料从哪里来。
@@ -420,9 +491,8 @@ impl NkuplayEngine {
                 danmaku_error: String::new(),
                 danmaku_visible: true,
                 opened: 0,
-                seek_serial: 0,
-                seek_ms: 0,
                 volume: 1.0,
+                muted: false,
                 recents: Vec::new(),
                 recent_count: 0,
                 hero: Vec::new(),
@@ -576,7 +646,6 @@ impl NkuplayEngine {
                 match_episodes: Vec::new(),
                 match_folder: true,
                 match_ready: false,
-                fullscreen_pending: false,
             },
             danmaku,
             comments: Arc::from([]),
@@ -608,6 +677,10 @@ impl NkuplayEngine {
             settings,
             settings_folder,
             play: player::Play::default(),
+            player: Box::new(playback::Mpv),
+            playback: Playback::idle(),
+            next_tick: None,
+            next_record: None,
         };
         engine.publish_library();
         engine.publish_shin();
@@ -705,21 +778,15 @@ impl NkuplayEngine {
         }
     }
 
-    /// 请界面让播放器跳到 `point` 毫秒处。
+    /// 让播放器跳到 `point` 毫秒处。
     fn seek_to(&mut self, point: i64, now: Instant) {
-        self.state.seek_ms = point;
-        self.state.seek_serial += 1;
+        self.player.seek(point);
         self.last_seek = Some((point, now));
     }
 
-    /// `skip` 的实现，`now` 是按键的时刻。
-    fn skip_at(
-        &mut self,
-        seconds: f64,
-        position_ms: i64,
-        duration_ms: Option<i64>,
-        now: Instant,
-    ) -> Result<(), CommandError> {
+    /// `skip` 的实现：从播放器最后报的位置算，`now` 是按键的时刻。
+    fn skip_at(&mut self, seconds: f64, now: Instant) -> Result<(), CommandError> {
+        let (position_ms, duration_ms) = (self.playback.position_ms, self.playback.duration_ms);
         if !seconds.is_finite() {
             return Err(CommandError::new(
                 "invalid_seconds",
@@ -1355,8 +1422,10 @@ impl NkuplayEngine {
         });
     }
 
-    /// `record_progress` 的实现，`now` 是这一刻。
-    fn record_progress_at(&mut self, position_ms: i64, duration_ms: Option<i64>, now: Instant) {
+    /// 记下正在看的视频看到了哪里（播放器最后报的位置），`now` 是这一刻。
+    /// 刚打开视频的几秒里不记（播放器报的可能还是上一个视频的）。
+    fn record_progress_at(&mut self, now: Instant) {
+        let (position_ms, duration_ms) = (self.playback.position_ms, self.playback.duration_ms);
         let Some((url, opened_at)) = &self.playing else {
             return;
         };
@@ -1518,20 +1587,24 @@ impl NkuplayEngine {
 
 impl nkuplay_protocol::Commands for NkuplayEngine {
     fn open_file(&mut self, file: MediaSource) -> Result<(), CommandError> {
-        // 在播放页里直接换片：先留下正在看的这个的画面。
+        // 在播放页里直接换片：先记下正在看的这个看到哪里、留下它的画面。
         if self.state.has_video {
+            self.record_progress_at(Instant::now());
             self.take_shot();
         }
         self.state.source = file.clone();
         self.state.opened += 1;
-        // 跳转请求只对当时的视频有效；归零后界面不会把它用在新视频上。
-        self.state.seek_serial = 0;
+        // 上一个视频的跳转和位置都不算数了。
         self.last_seek = None;
+        self.playback = Playback {
+            phase: PlayPhase::Loading,
+            ..Playback::idle()
+        };
         self.state.has_video = true;
         let name = file.file_name().unwrap_or_default();
         self.library.opened(&file.url, &name);
         self.begin_play(&file.url);
-        // 看到一半的接着播：在界面让播放器打开之前告诉播放内核从哪里开始。
+        // 看到一半的接着播：在打开之前告诉播放内核从哪里开始。
         match self.library.progress.get(&file.url) {
             Some(watched)
                 if self.settings.resume
@@ -1542,7 +1615,16 @@ impl nkuplay_protocol::Commands for NkuplayEngine {
             }
             _ => nkuplay_mpv::no_start(),
         }
-        self.playing = Some((file.url.clone(), Instant::now()));
+        self.player.load(&file.url);
+        self.player.set_volume(self.state.volume);
+        self.player.set_muted(self.state.muted);
+        if self.settings.auto_fullscreen {
+            self.effects.push(Effect::Fullscreen(true));
+        }
+        let now = Instant::now();
+        self.playing = Some((file.url.clone(), now));
+        self.next_tick = Some(now + TICK_EVERY);
+        self.next_record = Some(now + RECORD_EVERY);
         self.save_library();
         self.start_danmaku(file);
         Ok(())
@@ -1550,11 +1632,18 @@ impl nkuplay_protocol::Commands for NkuplayEngine {
 
     fn close(&mut self) -> Result<(), CommandError> {
         if self.state.has_video {
+            // 先记下看到哪里、留下画面，再关掉文件：播放内核按顺序做。
+            self.record_progress_at(Instant::now());
             self.take_shot();
+            self.player.unload();
+            self.effects.push(Effect::Fullscreen(false));
         }
         self.state.source = no_source();
         self.state.has_video = false;
         self.last_seek = None;
+        self.playback = Playback::idle();
+        self.next_tick = None;
+        self.next_record = None;
         self.reset_danmaku(DanmakuStatus::Off);
         self.state.next_shown = false;
         self.state.skip_shown = false;
@@ -1565,37 +1654,69 @@ impl nkuplay_protocol::Commands for NkuplayEngine {
         Ok(())
     }
 
-    fn seek(&mut self, fraction: f64, duration_ms: Option<i64>) -> Result<(), CommandError> {
+    fn play(&mut self) -> Result<(), CommandError> {
+        if self.state.has_video {
+            self.player.play();
+            // 播放器报回来之前先当它在播，连按两下暂停键不会都当成“播放”。
+            self.playback.phase = PlayPhase::Playing;
+        }
+        Ok(())
+    }
+
+    fn pause(&mut self) -> Result<(), CommandError> {
+        if self.state.has_video {
+            self.player.pause();
+            self.playback.phase = PlayPhase::Paused;
+            self.record_progress_at(Instant::now());
+        }
+        Ok(())
+    }
+
+    fn toggle_play(&mut self) -> Result<(), CommandError> {
+        if self.playback.playing() {
+            self.pause()
+        } else {
+            self.play()
+        }
+    }
+
+    fn seek(&mut self, fraction: f64) -> Result<(), CommandError> {
         if !fraction.is_finite() {
             return Err(CommandError::new(
                 "invalid_fraction",
                 "the position must be a number",
             ));
         }
-        if let Some(point) = point_of(fraction, duration_ms) {
+        if let Some(point) = point_of(fraction, self.playback.duration_ms) {
             self.seek_to(point, Instant::now());
         }
         Ok(())
     }
 
-    fn skip(
-        &mut self,
-        seconds: f64,
-        position_ms: i64,
-        duration_ms: Option<i64>,
-    ) -> Result<(), CommandError> {
-        self.skip_at(seconds, position_ms, duration_ms, Instant::now())
+    fn skip(&mut self, seconds: f64) -> Result<(), CommandError> {
+        self.skip_at(seconds, Instant::now())
     }
 
     fn set_volume(&mut self, volume: f64) -> Result<(), CommandError> {
         self.state.volume = volume_of(volume)
             .ok_or_else(|| CommandError::new("invalid_volume", "the volume must be a number"))?;
         self.state.volume_percent = (self.state.volume * 100.0).round() as i64;
+        self.player.set_volume(self.state.volume);
         Ok(())
     }
 
     fn nudge_volume(&mut self, step: f64) -> Result<(), CommandError> {
         self.set_volume(self.state.volume + step)
+    }
+
+    fn set_muted(&mut self, muted: bool) -> Result<(), CommandError> {
+        self.state.muted = muted;
+        self.player.set_muted(muted);
+        Ok(())
+    }
+
+    fn toggle_mute(&mut self) -> Result<(), CommandError> {
+        self.set_muted(!self.state.muted)
     }
 
     fn toggle_danmaku(&mut self) -> Result<(), CommandError> {
@@ -1859,15 +1980,6 @@ impl nkuplay_protocol::Commands for NkuplayEngine {
         Ok(())
     }
 
-    fn record_progress(
-        &mut self,
-        position_ms: i64,
-        duration_ms: Option<i64>,
-    ) -> Result<(), CommandError> {
-        self.record_progress_at(position_ms, duration_ms, Instant::now());
-        Ok(())
-    }
-
     fn remove_folder(&mut self, id: i64) -> Result<(), CommandError> {
         let index = usize::try_from(id - 1).ok();
         if let Some(index) = index.filter(|index| *index < self.library.folders.len()) {
@@ -2027,23 +2139,14 @@ impl nkuplay_protocol::Commands for NkuplayEngine {
         Ok(())
     }
 
-    fn tick(&mut self, position_ms: i64, duration_ms: Option<i64>) -> Result<(), CommandError> {
-        self.tick_at(position_ms, duration_ms);
-        Ok(())
-    }
-
     fn skip_part(&mut self) -> Result<(), CommandError> {
         self.skip_part_now();
         Ok(())
     }
 
-    fn skip_ahead(
-        &mut self,
-        position_ms: i64,
-        duration_ms: Option<i64>,
-    ) -> Result<(), CommandError> {
+    fn skip_ahead(&mut self) -> Result<(), CommandError> {
         let seconds = self.settings.skip_seconds;
-        self.skip_at(seconds, position_ms, duration_ms, Instant::now())
+        self.skip_at(seconds, Instant::now())
     }
 
     fn play_previous(&mut self) -> Result<(), CommandError> {
@@ -2093,8 +2196,8 @@ impl nkuplay_protocol::Commands for NkuplayEngine {
         Ok(())
     }
 
-    fn list_danmaku(&mut self, position_ms: i64, query: String) -> Result<(), CommandError> {
-        self.list_danmaku_at(position_ms, &query);
+    fn list_danmaku(&mut self, query: String) -> Result<(), CommandError> {
+        self.list_danmaku_at(self.playback.position_ms, &query);
         Ok(())
     }
 
@@ -2117,7 +2220,7 @@ impl nkuplay_protocol::Commands for NkuplayEngine {
         self.load_file_comments(&file)
     }
 
-    fn peek(&mut self, _fraction: f64, _duration_ms: Option<i64>) -> Result<(), CommandError> {
+    fn peek(&mut self, _fraction: f64) -> Result<(), CommandError> {
         // 悬停预览图还没做：要另开一个播放内核取帧。
         Ok(())
     }
@@ -2162,19 +2265,9 @@ impl nkuplay_protocol::Commands for NkuplayEngine {
         Ok(())
     }
 
-    fn seek_steps(
-        &mut self,
-        steps: i64,
-        position_ms: i64,
-        duration_ms: Option<i64>,
-    ) -> Result<(), CommandError> {
+    fn seek_steps(&mut self, steps: i64) -> Result<(), CommandError> {
         let seconds = steps as f64 * self.settings.seek_step as f64;
-        self.skip_at(seconds, position_ms, duration_ms, Instant::now())
-    }
-
-    fn fullscreen_done(&mut self) -> Result<(), CommandError> {
-        self.state.fullscreen_pending = false;
-        Ok(())
+        self.skip_at(seconds, Instant::now())
     }
 
     fn set_library_filter(&mut self, filter: LibraryFilter) -> Result<(), CommandError> {
@@ -2354,6 +2447,7 @@ impl nkuplay_protocol::Engine for NkuplayEngine {
 mod tests {
     use super::*;
     use crate::danmaku::tests::FakeApi;
+    use crate::playback::tests::Call;
     use nkuplay_protocol::{Commands, Engine};
     use std::io::Write;
     use std::path::PathBuf;
@@ -2400,6 +2494,24 @@ mod tests {
             today(),
             run,
         )
+    }
+
+    /// 用假播放器、不存文件的引擎，和那个假播放器：看引擎让它做了什么。
+    fn engine_with_player() -> (NkuplayEngine, playback::tests::Fake) {
+        let mut engine = engine(None, at_once);
+        let player = playback::tests::Fake::default();
+        engine.player = Box::new(player.clone());
+        (engine, player)
+    }
+
+    /// 假装播放器报过：在播，播到 `position_ms`，总长 `duration_ms`。
+    fn played_to(engine: &mut NkuplayEngine, position_ms: i64, duration_ms: Option<i64>) {
+        engine.playback = Playback {
+            phase: PlayPhase::Playing,
+            position_ms,
+            duration_ms,
+            seekable: true,
+        };
     }
 
     /// 详情来自假弹弹play（不缓存）的引擎。
@@ -3018,15 +3130,16 @@ mod tests {
         engine.open_file(tenth.clone()).unwrap();
         let opened = engine.playing.as_ref().unwrap().1;
         // 刚打开的几秒里不记。
-        engine.record_progress_at(500_000, Some(1_440_000), opened);
+        played_to(&mut engine, 500_000, Some(1_440_000));
+        engine.record_progress_at(opened);
         assert!(engine.library.progress.is_empty());
         // 不知道总时长时不记。
-        engine.record_progress_at(500_000, None, opened + RECORD_AFTER);
+        played_to(&mut engine, 500_000, None);
+        engine.record_progress_at(opened + RECORD_AFTER);
         assert!(engine.library.progress.is_empty());
-        engine.record_progress_at(720_000, Some(1_440_000), opened + RECORD_AFTER);
+        played_to(&mut engine, 720_000, Some(1_440_000));
+        engine.record_progress_at(opened + RECORD_AFTER);
         engine.close().unwrap();
-        // 离开播放页后还记在刚看的那个视频上。
-        engine.record_progress_at(730_000, Some(1_440_000), opened + RECORD_AFTER * 2);
         let tenth_row = &engine.state.detail_episodes[0];
         assert_eq!(
             (tenth_row.percent, tenth_row.finished, tenth_row.current),
@@ -3043,7 +3156,8 @@ mod tests {
         // 看完第 10 集：“继续”指向第 11 集。
         engine.open_file(tenth).unwrap();
         let opened = engine.playing.as_ref().unwrap().1;
-        engine.record_progress_at(1_400_000, Some(1_440_000), opened + RECORD_AFTER);
+        played_to(&mut engine, 1_400_000, Some(1_440_000));
+        engine.record_progress_at(opened + RECORD_AFTER);
         assert!(engine.state.detail_episodes[0].finished);
         assert_eq!(engine.state.detail_resume, eleventh);
 
@@ -3200,43 +3314,48 @@ mod tests {
 
     #[test]
     fn opening_a_video_asks_the_player_to_load_it() {
-        let mut engine = engine(None, at_once);
-        engine
-            .open_file(MediaSource::file("C:/videos/a.mkv"))
-            .unwrap();
+        let (mut engine, player) = engine_with_player();
+        let file = MediaSource::file("C:/videos/a.mkv");
+        engine.open_file(file.clone()).unwrap();
         assert_eq!(engine.state.opened, 1);
-        // 再打开同一个文件也算一次：界面要让播放器重新载入。
-        engine
-            .open_file(MediaSource::file("C:/videos/a.mkv"))
-            .unwrap();
+        assert_eq!(
+            player.take(),
+            [
+                Call::Load(file.url.clone()),
+                Call::Volume(1.0),
+                Call::Muted(false)
+            ]
+        );
+        // 再打开同一个文件也重新载入。
+        engine.open_file(file.clone()).unwrap();
         assert_eq!(engine.state.opened, 2);
+        assert!(player.take().contains(&Call::Load(file.url)));
+        engine.close().unwrap();
+        assert_eq!(player.take(), [Call::Unload]);
+        // 关掉以后播放器再报的旧状态不算数。
+        engine.observe_player(&playback::tests::playing(5_000, 10_000), Instant::now());
+        assert_eq!(engine.playback().phase, PlayPhase::Idle);
     }
 
     #[test]
     fn seeking_turns_the_fraction_into_milliseconds() {
-        let mut engine = engine(None, at_once);
-        engine.seek(0.5, Some(1_441_000)).unwrap();
-        assert_eq!(
-            (engine.state.seek_serial, engine.state.seek_ms),
-            (1, 720_500)
-        );
-        // 跳到同一处也要再跳一次。
-        engine.seek(0.5, Some(1_441_000)).unwrap();
-        assert_eq!(engine.state.seek_serial, 2);
-        // 超出的比例落在两端，不超过总时长。
-        engine.seek(1.5, Some(1_441_000)).unwrap();
-        assert_eq!(engine.state.seek_ms, 1_441_000);
-        engine.seek(-1.0, Some(1_441_000)).unwrap();
-        assert_eq!(engine.state.seek_ms, 0);
-        // 不知道总时长时不跳。
-        engine.seek(0.5, None).unwrap();
-        assert_eq!(engine.state.seek_serial, 4);
-        assert!(engine.seek(f64::NAN, Some(1_000)).is_err());
-        // 换视频后从零开始。
+        let (mut engine, player) = engine_with_player();
         engine
-            .open_file(MediaSource::file("C:/videos/b.mkv"))
+            .open_file(MediaSource::file("C:/videos/a.mkv"))
             .unwrap();
-        assert_eq!(engine.state.seek_serial, 0);
+        player.take();
+        // 还不知道总时长时不跳。
+        engine.seek(0.5).unwrap();
+        assert!(player.seeks().is_empty());
+        played_to(&mut engine, 0, Some(1_441_000));
+        engine.seek(0.5).unwrap();
+        // 跳到同一处也要再跳一次。
+        engine.seek(0.5).unwrap();
+        // 超出的比例落在两端，不超过总时长。
+        engine.seek(1.5).unwrap();
+        engine.seek(-1.0).unwrap();
+        assert_eq!(player.seeks(), [720_500, 720_500, 1_441_000, 0]);
+        assert!(engine.seek(f64::NAN).is_err());
     }
 
     #[test]
@@ -3260,40 +3379,110 @@ mod tests {
     }
 
     #[test]
-    fn arrow_keys_skip_from_the_position_and_chain_while_the_player_catches_up() {
-        let mut engine = engine(None, at_once);
-        let start = Instant::now();
-        engine.skip_at(5.0, 60_000, Some(1_440_000), start).unwrap();
+    fn the_volume_and_mute_reach_the_player_and_stay_for_the_next_video() {
+        let (mut engine, player) = engine_with_player();
+        engine.set_volume(0.5).unwrap();
+        engine.toggle_mute().unwrap();
+        assert!(engine.state.muted);
+        assert_eq!(player.take(), [Call::Volume(0.5), Call::Muted(true)]);
+        let file = MediaSource::file("C:/videos/a.mkv");
+        engine.open_file(file.clone()).unwrap();
         assert_eq!(
-            (engine.state.seek_serial, engine.state.seek_ms),
-            (1, 65_000)
+            player.take(),
+            [Call::Load(file.url), Call::Volume(0.5), Call::Muted(true)]
         );
+    }
+
+    #[test]
+    fn the_play_key_pauses_what_plays_and_plays_what_does_not() {
+        let (mut engine, player) = engine_with_player();
+        // 没有视频时什么也不做。
+        engine.toggle_play().unwrap();
+        assert!(player.take().is_empty());
+        engine
+            .open_file(MediaSource::file("C:/videos/a.mkv"))
+            .unwrap();
+        played_to(&mut engine, 10_000, Some(100_000));
+        player.take();
+        engine.toggle_play().unwrap();
+        // 播放器还没报回来时再按一下：已经当它暂停了，这次是播放。
+        engine.toggle_play().unwrap();
+        assert_eq!(player.take(), [Call::Pause, Call::Play]);
+    }
+
+    #[test]
+    fn progress_is_recorded_on_a_timer_and_when_the_player_pauses() {
+        let anime = shows("timer-progress");
+        let (mut engine, _player) = engine_with_player();
+        engine.add_folder(MediaSource::file(&anime.0)).unwrap();
+        engine.wake();
+        engine.open_series(2).unwrap();
+        let tenth = engine.state.detail_episodes[0].source.clone();
+        engine.open_file(tenth.clone()).unwrap();
+        let opened = engine.playing.as_ref().unwrap().1;
+        assert!(
+            engine
+                .next_timer()
+                .is_some_and(|at| at <= opened + TICK_EVERY)
+        );
+
+        // 每 5 秒记一次。
+        engine.observe_player(&playback::tests::playing(360_000, 1_440_000), opened);
+        engine.run_timers(opened + RECORD_EVERY);
+        assert_eq!(engine.library.progress[&tenth.url].percent(), 25);
+        // 暂停时马上记。
+        let mut paused = playback::tests::playing(720_000, 1_440_000);
+        paused.phase = nkuplay_mpv::Phase::Paused;
+        engine.observe_player(&paused, opened + RECORD_EVERY + TICK_EVERY);
+        assert_eq!(engine.library.progress[&tenth.url].percent(), 50);
+        // 关掉以后没有定时的事了。
+        engine.close().unwrap();
+        assert_eq!(engine.next_timer(), None);
+    }
+
+    #[test]
+    fn full_screen_follows_the_setting_and_ends_with_the_player() {
+        let (mut engine, _player) = engine_with_player();
+        let file = MediaSource::file("C:/videos/a.mkv");
+        engine.set_toggle(Toggle::AutoFullscreen, false).unwrap();
+        engine.open_file(file.clone()).unwrap();
+        assert!(!engine.take_effects().contains(&Effect::Fullscreen(true)));
+        engine.set_toggle(Toggle::AutoFullscreen, true).unwrap();
+        engine.open_file(file).unwrap();
+        assert!(engine.take_effects().contains(&Effect::Fullscreen(true)));
+        engine.close().unwrap();
+        assert_eq!(engine.take_effects(), [Effect::Fullscreen(false)]);
+        // 不在播放页时关闭什么也不用做。
+        engine.close().unwrap();
+        assert_eq!(engine.take_effects(), []);
+    }
+
+    #[test]
+    fn arrow_keys_skip_from_the_position_and_chain_while_the_player_catches_up() {
+        let (mut engine, player) = engine_with_player();
+        let start = Instant::now();
+        played_to(&mut engine, 60_000, Some(1_440_000));
+        engine.skip_at(5.0, start).unwrap();
         // 播放器还没报回新位置时再按：接着上一次的目标加。
         let soon = start + Duration::from_millis(300);
-        engine.skip_at(5.0, 60_000, Some(1_440_000), soon).unwrap();
-        assert_eq!(engine.state.seek_ms, 70_000);
+        engine.skip_at(5.0, soon).unwrap();
         // 过了一会儿再按：从播放器报的位置算。
         let later = soon + SKIP_CHAIN;
-        engine
-            .skip_at(-5.0, 100_000, Some(1_440_000), later)
-            .unwrap();
-        assert_eq!(engine.state.seek_ms, 95_000);
+        played_to(&mut engine, 100_000, Some(1_440_000));
+        engine.skip_at(-5.0, later).unwrap();
         // 落在两端。
         let much_later = later + SKIP_CHAIN;
-        engine
-            .skip_at(-5.0, 2_000, Some(1_440_000), much_later)
-            .unwrap();
-        assert_eq!(engine.state.seek_ms, 0);
+        played_to(&mut engine, 2_000, Some(1_440_000));
+        engine.skip_at(-5.0, much_later).unwrap();
         let end = much_later + SKIP_CHAIN;
-        engine
-            .skip_at(5.0, 1_438_000, Some(1_440_000), end)
-            .unwrap();
-        assert_eq!(engine.state.seek_ms, 1_440_000);
+        played_to(&mut engine, 1_438_000, Some(1_440_000));
+        engine.skip_at(5.0, end).unwrap();
+        assert_eq!(player.seeks(), [65_000, 70_000, 95_000, 0, 1_440_000]);
         // 不知道总时长时不跳。
-        let serial = engine.state.seek_serial;
-        engine.skip(5.0, 0, None).unwrap();
-        assert_eq!(engine.state.seek_serial, serial);
-        assert!(engine.skip(f64::NAN, 0, Some(1_000)).is_err());
+        played_to(&mut engine, 0, None);
+        engine.skip(5.0).unwrap();
+        assert!(player.seeks().is_empty());
+        assert!(engine.skip(f64::NAN).is_err());
     }
 
     #[test]
@@ -3351,12 +3540,18 @@ mod tests {
 
     #[test]
     fn a_new_video_does_not_chain_onto_the_last_skip() {
-        let mut engine = engine(None, at_once);
-        engine.skip(5.0, 60_000, Some(1_440_000)).unwrap();
+        let (mut engine, player) = engine_with_player();
+        engine
+            .open_file(MediaSource::file("C:/videos/a.mkv"))
+            .unwrap();
+        played_to(&mut engine, 60_000, Some(1_440_000));
+        engine.skip(5.0).unwrap();
         engine
             .open_file(MediaSource::file("C:/videos/b.mkv"))
             .unwrap();
-        engine.skip(5.0, 0, Some(1_440_000)).unwrap();
-        assert_eq!(engine.state.seek_ms, 5_000);
+        played_to(&mut engine, 0, Some(1_440_000));
+        player.take();
+        engine.skip(5.0).unwrap();
+        assert_eq!(player.seeks(), [5_000]);
     }
 }

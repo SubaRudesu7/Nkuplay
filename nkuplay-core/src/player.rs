@@ -555,7 +555,6 @@ impl NkuplayEngine {
         self.state.skip_shown = false;
         self.state.preview_ready = false;
         self.state.match_open = false;
-        self.state.fullscreen_pending = self.settings.auto_fullscreen;
         self.apply_settings();
         self.publish_play();
     }

@@ -45,6 +45,53 @@ pub enum Effect {
     OpenUrl(String),
     /// 在系统的文件管理器里打开这个文件夹。
     RevealFolder(String),
+    /// 窗口进入（为真）或退出全屏：打开视频时按“自动全屏”进入，离开播放页时退出。
+    /// 已经是这样了就不用管。
+    Fullscreen(bool),
+}
+
+/// 播放器在做什么。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PlayPhase {
+    /// 没有打开视频。
+    Idle,
+    Loading,
+    Playing,
+    Paused,
+    /// 在等缓存。
+    Buffering,
+    /// 播到了最后，停在最后一帧。
+    Ended,
+    /// 没能打开或播放。
+    Failed,
+}
+
+/// 播放器此刻的状态：位置变得快，所以和 [`State`] 分开交给界面（最多每 100 毫秒一次）。
+/// 两次之间界面按 `phase` 和倍速自己往前推，进度条才走得平滑。
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Playback {
+    pub phase: PlayPhase,
+    pub position_ms: i64,
+    /// 不知道时为空。
+    pub duration_ms: Option<i64>,
+    pub seekable: bool,
+}
+
+impl Playback {
+    /// 没有打开视频时。
+    pub fn idle() -> Self {
+        Self {
+            phase: PlayPhase::Idle,
+            position_ms: 0,
+            duration_ms: None,
+            seekable: false,
+        }
+    }
+
+    /// 在播，或者在等缓存（缓存好了接着播）。
+    pub fn playing(&self) -> bool {
+        matches!(self.phase, PlayPhase::Playing | PlayPhase::Buffering)
+    }
 }
 
 /// 引擎：持有状态，执行命令。
@@ -698,15 +745,12 @@ pub struct State {
     /// 弹幕显示在画面上；换视频时保持不变。
     pub danmaku_visible: bool,
 
-    /// 每打开一次视频加一。界面看到它变化，就让播放器载入 `source`。
+    /// 每打开一次视频加一（同一个文件重新打开也算），界面借此知道换了片。
     pub opened: i64,
-    /// 每请求一次跳转加一；界面看到它变化，就让播放器跳到 `seek_ms`。
-    /// 界面不能做算术，进度条给的比例由引擎换算成毫秒。
-    pub seek_serial: i64,
-    /// 要跳到的位置，毫秒。
-    pub seek_ms: i64,
-    /// 想要的音量，0 到 1。界面看到它变化就交给播放器；换视频时保持不变。
+    /// 音量，0 到 1；换视频时保持不变。
     pub volume: f64,
+    /// 静音着；换视频时保持不变。
+    pub muted: bool,
 
     /// 继续播放：每部番只留最近看的一集，最近的在前。
     pub recents: Vec<Recent>,
@@ -941,8 +985,6 @@ pub struct State {
     pub match_episodes: Vec<MatchEpisode>,
     pub match_folder: bool,
     pub match_ready: bool,
-    /// 刚打开的视频要自动全屏，还没进入。
-    pub fullscreen_pending: bool,
 }
 
 commands! {
@@ -952,9 +994,16 @@ commands! {
     /// 停止播放，回到首页。
     Close => fn close();
 
-    /// 跳到总时长的 `fraction` 处（0 到 1）。`duration_ms` 是播放器报的总时长，
-    /// 不知道时为空，此时不跳。
-    Seek => fn seek(fraction: f64, duration_ms: Option<i64>);
+    /// 接着播；播到最后了就从头播。
+    Play => fn play();
+
+    Pause => fn pause();
+
+    /// 在播就暂停，否则接着播。
+    TogglePlay => fn toggle_play();
+
+    /// 跳到总时长的 `fraction` 处（0 到 1）。还不知道总时长时不跳。
+    Seek => fn seek(fraction: f64);
 
     /// 把音量设为 `volume`（0 到 1）。
     SetVolume => fn set_volume(volume: f64);
@@ -962,9 +1011,13 @@ commands! {
     /// 音量加 `step`（可以是负数），结果限制在 0 到 1。
     NudgeVolume => fn nudge_volume(step: f64);
 
-    /// 从 `position_ms`（播放器报的当前位置）往后跳 `seconds` 秒，负数往前跳，
-    /// 结果限制在 0 到总时长。连按时在上一次要跳到的位置上接着加减。
-    Skip => fn skip(seconds: f64, position_ms: i64, duration_ms: Option<i64>);
+    SetMuted => fn set_muted(muted: bool);
+
+    ToggleMute => fn toggle_mute();
+
+    /// 从现在的位置往后跳 `seconds` 秒，负数往前跳，结果限制在 0 到总时长。
+    /// 连按时在上一次要跳到的位置上接着加减。
+    Skip => fn skip(seconds: f64);
 
     /// 显示或隐藏画面上的弹幕。
     ToggleDanmaku => fn toggle_danmaku();
@@ -1030,10 +1083,6 @@ commands! {
     /// 背景换下一张剧照；固定着的就固定在换到的那一张上。
     NextBackdrop => fn next_backdrop();
 
-    /// 记下正在看的视频看到了哪里：`position_ms` 和 `duration_ms` 是播放器报的位置和总时长。
-    /// 刚打开视频的几秒里不记（播放器报的可能还是上一个视频的）。
-    RecordProgress => fn record_progress(position_ms: i64, duration_ms: Option<i64>);
-
     /// 把编号为 `id` 的文件夹移出媒体库；不删除任何文件。
     RemoveFolder => fn remove_folder(id: i64);
     SetAppearance => fn set_appearance(appearance: Appearance);
@@ -1091,14 +1140,11 @@ commands! {
     /// 按住长按快进键（为真）或松开。
     SetFast => fn set_fast(fast: bool);
 
-    /// 播放器每秒报一次位置：片头片尾按钮、自动跳过、播完以后都靠它。
-    Tick => fn tick(position_ms: i64, duration_ms: Option<i64>);
-
     /// 跳过片头或片尾。
     SkipPart => fn skip_part();
 
     /// 往后跳“手动跳过”的秒数。
-    SkipAhead => fn skip_ahead(position_ms: i64, duration_ms: Option<i64>);
+    SkipAhead => fn skip_ahead();
 
     PlayPrevious => fn play_previous();
 
@@ -1121,8 +1167,8 @@ commands! {
     /// 读一遍播放信息。
     LoadInfo => fn load_info();
 
-    /// 弹幕列表：`position_ms` 附近的弹幕，有 `query` 时是含有它的全部。
-    ListDanmaku => fn list_danmaku(position_ms: i64, query: String);
+    /// 弹幕列表：现在播放位置附近的弹幕，有 `query` 时是含有它的全部。
+    ListDanmaku => fn list_danmaku(query: String);
 
     /// 屏蔽列表里的这一条（加成屏蔽词）。
     BlockLine => fn block_line(id: i64);
@@ -1137,7 +1183,7 @@ commands! {
     LoadDanmakuFile => fn load_danmaku_file(file: MediaSource);
 
     /// 悬停预览：鼠标在进度条的第几分之几处；负数表示移开了。
-    Peek => fn peek(fraction: f64, duration_ms: Option<i64>);
+    Peek => fn peek(fraction: f64);
 
     /// 打开手动匹配。
     OpenMatch => fn open_match();
@@ -1159,10 +1205,7 @@ commands! {
     SkipDanmaku => fn skip_danmaku();
 
     /// 往前（负数）或往后跳几个“快进快退”的步长。
-    SeekSteps => fn seek_steps(steps: i64, position_ms: i64, duration_ms: Option<i64>);
-
-    /// 自动全屏已经进入全屏。
-    FullscreenDone => fn fullscreen_done();
+    SeekSteps => fn seek_steps(steps: i64);
 
     SetLibraryFilter => fn set_library_filter(filter: LibraryFilter);
 
@@ -1190,14 +1233,12 @@ mod tests {
 
     #[test]
     fn a_command_round_trips_through_json() {
-        let command = Command::Seek {
-            fraction: 0.5,
-            duration_ms: Some(1000),
-        };
+        let command = Command::Seek { fraction: 0.5 };
         let json = serde_json::to_string(&command).unwrap();
+        assert_eq!(json, r#"{"command":"seek","fraction":0.5}"#);
         assert_eq!(
-            json,
-            r#"{"command":"seek","fraction":0.5,"duration_ms":1000}"#
+            serde_json::to_string(&Command::Close {}).unwrap(),
+            r#"{"command":"close"}"#
         );
         assert_eq!(serde_json::from_str::<Command>(&json).unwrap(), command);
         let open: Command =

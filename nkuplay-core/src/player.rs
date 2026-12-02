@@ -528,7 +528,9 @@ impl NkuplayEngine {
             Link::Tmdb => "https://www.themoviedb.org/",
             Link::BangumiData => "https://github.com/bangumi-data/bangumi-data",
         };
-        self.effects.push(Effect::OpenUrl(url.to_string()));
+        self.effects.push(Effect::OpenUrl {
+            url: url.to_string(),
+        });
         Ok(())
     }
 

@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 /// 能播放、能读的一个东西：一个 `file://` 或 `http(s)://` 地址。
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct MediaSource {
     pub url: String,
 }

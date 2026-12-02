@@ -7,8 +7,13 @@ pub use source::{MediaSource, SourceFile, file_path, file_url};
 
 use serde::{Deserialize, Serialize};
 
+// 打开 `ffi` 时，这些类型经 UniFFI 导出给各平台的界面（见 `nkuplay-ffi`）。
+#[cfg(feature = "ffi")]
+uniffi::setup_scaffolding!();
+
 /// 命令失败的原因：一个给程序看的代码（例如 `invalid_volume`）和一句给人看的话。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct CommandError {
     pub code: String,
     pub message: String,
@@ -33,6 +38,7 @@ impl std::error::Error for CommandError {}
 
 /// 界面文字的语言。选项的名字（[`Appearance::label`] 等）按它给出。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
 pub enum Lang {
     En,
     ZhHans,
@@ -40,18 +46,20 @@ pub enum Lang {
 
 /// 引擎要界面替它做的事：引擎自己做不了，要靠平台。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
 pub enum Effect {
     /// 用浏览器打开这个 https 地址。
-    OpenUrl(String),
+    OpenUrl { url: String },
     /// 在系统的文件管理器里打开这个文件夹。
-    RevealFolder(String),
-    /// 窗口进入（为真）或退出全屏：打开视频时按“自动全屏”进入，离开播放页时退出。
+    RevealFolder { path: String },
+    /// 窗口进入（`on` 为真）或退出全屏：打开视频时按“自动全屏”进入，离开播放页时退出。
     /// 已经是这样了就不用管。
-    Fullscreen(bool),
+    Fullscreen { on: bool },
 }
 
 /// 播放器在做什么。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
 pub enum PlayPhase {
     /// 没有打开视频。
     Idle,
@@ -69,6 +77,7 @@ pub enum PlayPhase {
 /// 播放器此刻的状态：位置变得快，所以和 [`State`] 分开交给界面（最多每 100 毫秒一次）。
 /// 两次之间界面按 `phase` 和倍速自己往前推，进度条才走得平滑。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct Playback {
     pub phase: PlayPhase,
     pub position_ms: i64,
@@ -116,6 +125,7 @@ macro_rules! choice {
     ) => {
         $(#[$meta])*
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+        #[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
         pub enum $name {
             $(
                 $(#[$variant_meta])*
@@ -159,6 +169,7 @@ macro_rules! commands {
         /// 一条命令，字段和 [`Commands`] 里同名方法的参数一样。
         #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
         #[serde(tag = "command", rename_all = "snake_case")]
+        #[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
         pub enum Command {
             $(
                 $(#[$meta])*
@@ -234,6 +245,7 @@ choice! {
 
 /// 继续播放里的一部番（最近看的那一集），或没认出的一个视频。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct Recent {
     pub id: i64,
     /// 作品名；弹弹play 认出之前是文件名。
@@ -266,6 +278,7 @@ pub struct Recent {
 
 /// 首页大图下面的一个翻页点。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct HeroDot {
     pub id: i64,
     /// 正在显示这一张。
@@ -274,6 +287,7 @@ pub struct HeroDot {
 
 /// 首页上一个看不见的记号，用来知道滚到了哪里。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct HomeMark {
     /// 从 100 起。滚动位置按各项的编号报告，所以和首页别的列表（大图、翻页点是 1 起，
     /// 星期是 201 起）错开。
@@ -284,6 +298,7 @@ pub struct HomeMark {
 
 /// 本季新番上面的一个星期按钮。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct DayChip {
     pub id: i64,
     pub day: Weekday,
@@ -293,6 +308,7 @@ pub struct DayChip {
 
 /// 本季新番里的一部作品。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct ShinAnime {
     /// 弹弹play 的作品编号。
     pub id: i64,
@@ -306,6 +322,7 @@ pub struct ShinAnime {
 
 /// 媒体库里的一个文件夹。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct Folder {
     pub id: i64,
     pub name: String,
@@ -317,6 +334,7 @@ pub struct Folder {
 
 /// 媒体库海报墙上的一部番：同一作品在各个文件夹里的剧集合在一起。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct Series {
     pub id: i64,
     /// 弹弹play 认出的作品名；没认出时是从文件名里认出的。
@@ -338,6 +356,7 @@ pub struct Series {
 
 /// 详情页剧集列表里的一集：弹弹play 的一集（对上了本地文件或没对上），或本地多出来的文件。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct DetailEpisode {
     pub id: i64,
     /// 特别篇和 OP/ED 的短编号（`S1`、`C1`）；正片和本地文件为空。
@@ -363,6 +382,7 @@ pub struct DetailEpisode {
 
 /// 作品的一个标签。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct DetailTag {
     pub id: i64,
     pub name: String,
@@ -370,6 +390,7 @@ pub struct DetailTag {
 
 /// 一条短评。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct DetailComment {
     pub id: i64,
     pub user: String,
@@ -380,6 +401,7 @@ pub struct DetailComment {
 
 /// 一个网站的评分，例如“Bangumi评分”和“6.4”。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct DetailScore {
     pub id: i64,
     pub site: String,
@@ -388,6 +410,7 @@ pub struct DetailScore {
 
 /// 制作信息的一条，例如“导演”和“小出卓史”。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct DetailFact {
     pub id: i64,
     pub key: String,
@@ -396,6 +419,7 @@ pub struct DetailFact {
 
 /// 详情页的背景图。换图时编号变，界面借此淡入淡出。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct Backdrop {
     pub id: i64,
     pub source: MediaSource,
@@ -616,6 +640,7 @@ choice! {
 
 /// 顶栏里的一页：开着就显示在顶栏上。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct NavItem {
     pub id: i64,
     pub page: Page,
@@ -624,6 +649,7 @@ pub struct NavItem {
 
 /// 一个屏蔽词；写成 `/…/` 的是正则表达式。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct Word {
     pub id: i64,
     pub text: String,
@@ -631,6 +657,7 @@ pub struct Word {
 
 /// 每个操作的按键，例如 `shift+right`：修饰键 `cmd`、`ctrl`、`alt`、`shift` 按这个顺序，最后是一个键。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct Keys {
     pub play: String,
     pub rewind: String,
@@ -659,6 +686,7 @@ pub struct Keys {
 
 /// 播放页选集里的一集。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct PlayEpisode {
     pub id: i64,
     /// “第8话”。
@@ -677,6 +705,7 @@ pub struct PlayEpisode {
 
 /// 播放信息的一行。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct InfoRow {
     pub id: i64,
     pub key: String,
@@ -685,6 +714,7 @@ pub struct InfoRow {
 
 /// 字幕页的一条字幕轨。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct SubtitleRow {
     /// mpv 的轨道编号。
     pub id: i64,
@@ -697,6 +727,7 @@ pub struct SubtitleRow {
 
 /// 弹幕列表的一条。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct DanmakuLine {
     pub id: i64,
     /// 出现时间，`7:03`。
@@ -708,6 +739,7 @@ pub struct DanmakuLine {
 
 /// 手动匹配时搜到的一部作品。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct MatchAnime {
     pub id: i64,
     pub title: String,
@@ -718,6 +750,7 @@ pub struct MatchAnime {
 
 /// 手动匹配时选中作品的一集。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct MatchEpisode {
     pub id: i64,
     pub title: String,
@@ -725,6 +758,7 @@ pub struct MatchEpisode {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct State {
     /// 已经打开了一个视频；在此之前窗口显示首页。
     pub has_video: bool,

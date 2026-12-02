@@ -1,6 +1,14 @@
 [workspace]
 resolver = "3"
-members = ["nkuplay-protocol", "nkuplay-core", "nkuplay-mpv", "nkuplay-dandanplay", "nkuplay-danmaku"]
+members = [
+    "nkuplay-protocol",
+    "nkuplay-core",
+    "nkuplay-mpv",
+    "nkuplay-dandanplay",
+    "nkuplay-danmaku",
+    "nkuplay-ffi",
+    "nkuplay-bindgen",
+]
 
 [workspace.package]
 version = "0.1.0"
@@ -9,6 +17,9 @@ rust-version = "1.99"
 
 [workspace.dependencies]
 nkuplay-protocol = { path = "nkuplay-protocol" }
+nkuplay-core = { path = "nkuplay-core" }
 nkuplay-mpv = { path = "nkuplay-mpv" }
 nkuplay-dandanplay = { path = "nkuplay-dandanplay" }
 nkuplay-danmaku = { path = "nkuplay-danmaku" }
+# 版本跟着 uniffi-bindgen-cs 支持的走（v0.12.0+v0.32.0），要升就两边一起升。
+uniffi = "=0.32.0"

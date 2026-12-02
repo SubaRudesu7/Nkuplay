@@ -1619,7 +1619,7 @@ impl nkuplay_protocol::Commands for NkuplayEngine {
         self.player.set_volume(self.state.volume);
         self.player.set_muted(self.state.muted);
         if self.settings.auto_fullscreen {
-            self.effects.push(Effect::Fullscreen(true));
+            self.effects.push(Effect::Fullscreen { on: true });
         }
         let now = Instant::now();
         self.playing = Some((file.url.clone(), now));
@@ -1636,7 +1636,7 @@ impl nkuplay_protocol::Commands for NkuplayEngine {
             self.record_progress_at(Instant::now());
             self.take_shot();
             self.player.unload();
-            self.effects.push(Effect::Fullscreen(false));
+            self.effects.push(Effect::Fullscreen { on: false });
         }
         self.state.source = no_source();
         self.state.has_video = false;
@@ -2612,7 +2612,9 @@ mod tests {
         engine.open_link(Link::Dandanplay).unwrap();
         assert_eq!(
             engine.take_effects(),
-            [Effect::OpenUrl("https://www.dandanplay.com/".to_string())]
+            [Effect::OpenUrl {
+                url: "https://www.dandanplay.com/".to_string()
+            }]
         );
         assert_eq!(engine.take_effects(), []);
     }
@@ -3446,12 +3448,20 @@ mod tests {
         let file = MediaSource::file("C:/videos/a.mkv");
         engine.set_toggle(Toggle::AutoFullscreen, false).unwrap();
         engine.open_file(file.clone()).unwrap();
-        assert!(!engine.take_effects().contains(&Effect::Fullscreen(true)));
+        assert!(
+            !engine
+                .take_effects()
+                .contains(&Effect::Fullscreen { on: true })
+        );
         engine.set_toggle(Toggle::AutoFullscreen, true).unwrap();
         engine.open_file(file).unwrap();
-        assert!(engine.take_effects().contains(&Effect::Fullscreen(true)));
+        assert!(
+            engine
+                .take_effects()
+                .contains(&Effect::Fullscreen { on: true })
+        );
         engine.close().unwrap();
-        assert_eq!(engine.take_effects(), [Effect::Fullscreen(false)]);
+        assert_eq!(engine.take_effects(), [Effect::Fullscreen { on: false }]);
         // 不在播放页时关闭什么也不用做。
         engine.close().unwrap();
         assert_eq!(engine.take_effects(), []);
@@ -3636,7 +3646,7 @@ mod tests {
         runtime.send(Command::Seek { fraction: 0.5 });
         runtime.send(Command::Close {});
         hear(&heard, |event| {
-            matches!(event, Heard::Effect(Effect::Fullscreen(false)))
+            matches!(event, Heard::Effect(Effect::Fullscreen { on: false }))
         });
         hear(&heard, |event| matches!(event, Heard::State(false)));
         assert_eq!(player.seeks(), [30_000]);

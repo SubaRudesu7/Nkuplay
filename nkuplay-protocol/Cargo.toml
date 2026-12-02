@@ -8,6 +8,11 @@ publish = false
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
+uniffi = { workspace = true, optional = true }
 
 [dev-dependencies]
 serde_json = "1"
+
+[features]
+# 经 UniFFI 导出类型，给 nkuplay-ffi 用。
+ffi = ["dep:uniffi"]

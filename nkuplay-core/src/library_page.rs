@@ -240,8 +240,9 @@ impl NkuplayEngine {
         let folder = path
             .parent()
             .ok_or_else(|| CommandError::new("no_folder", "the episode is not in a folder"))?;
-        self.effects
-            .push(Effect::RevealFolder(folder.to_string_lossy().into_owned()));
+        self.effects.push(Effect::RevealFolder {
+            path: folder.to_string_lossy().into_owned(),
+        });
         Ok(())
     }
 }

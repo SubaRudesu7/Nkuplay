@@ -1,4 +1,4 @@
-# 编 nkuplay-ffi，生成各平台界面用的绑定，放进 target\bindings\<语言>。
+﻿# 编 nkuplay-ffi，生成各平台界面用的绑定，放进 target\bindings\<语言>。
 #
 #   powershell -File scripts\bindings.ps1            # Kotlin、Swift、Python、C#
 #   powershell -File scripts\bindings.ps1 csharp     # 只要其中几种

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["nkuplay-protocol", "nkuplay-core", "nkuplay-ui", "nkuplay-mpv", "nkuplay-dandanplay", "nkuplay-danmaku"]
+members = ["nkuplay-protocol", "nkuplay-core", "nkuplay-mpv", "nkuplay-dandanplay", "nkuplay-danmaku"]
 
 [workspace.package]
 version = "0.1.0"

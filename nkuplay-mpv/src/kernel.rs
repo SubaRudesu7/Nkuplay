@@ -55,6 +55,8 @@ enum Message {
         width: u32,
         height: u32,
         scale: f64,
+        /// 建好了交给面板的交换链（加过引用的裸指针），回话；直接画进窗口的、没建成的为空。
+        done: Sender<Option<usize>>,
     },
     Resize {
         width: u32,
@@ -246,13 +248,23 @@ impl MpvKernel {
     }
 
     /// 以后画面画进 `target`，`width` × `height` 是它的像素尺寸。挂上新的就放开旧的。
+    /// 交给 XAML 面板时要在面板的界面线程上调用：交换链在内核线程上建好以后，
+    /// 回到这里设给面板（WinUI 只许在它的线程上设）。
     pub fn attach(&self, target: crate::Surface, width: u32, height: u32, scale: f64) {
+        let (done, made) = channel();
         self.send(Message::Attach {
             target,
             width,
             height,
             scale,
+            done,
         });
+        if let (crate::Surface::SwapChainPanel(panel), Ok(Some(chain))) =
+            (target, made.recv_timeout(DETACH_TIMEOUT))
+            && let Err(reason) = d3d::bind_panel(panel, chain)
+        {
+            eprintln!("nkuplay-mpv: {reason}");
+        }
     }
 
     pub fn resize(&self, width: u32, height: u32, scale: f64) {
@@ -467,16 +479,22 @@ impl Worker {
                 width,
                 height,
                 scale,
+                done,
             } => {
                 // 先放开上一个表面的交换链，再创建这一个。
                 self.shown = None;
                 match Surface::attach(&self.device, target, width, height, scale) {
                     Ok(surface) => {
+                        let panel = matches!(target, crate::Surface::SwapChainPanel(_));
+                        let _ = done.send(panel.then(|| surface.chain_address()));
                         self.shown = Some(surface);
                         self.canvas = (width, height);
                         self.redraw = true;
                     }
-                    Err(reason) => eprintln!("nkuplay-mpv: {reason}"),
+                    Err(reason) => {
+                        eprintln!("nkuplay-mpv: {reason}");
+                        let _ = done.send(None);
+                    }
                 }
             }
             Message::Resize {

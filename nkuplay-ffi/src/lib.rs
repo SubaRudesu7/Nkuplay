@@ -10,7 +10,7 @@
 
 use nkuplay_core::runtime::{self, Runtime};
 use nkuplay_core::{Dirs, NkuplayEngine};
-use nkuplay_protocol::{Command, CommandError, Effect, Playback, State};
+use nkuplay_protocol::{Command, CommandError, Effect, MediaSource, Playback, State};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -131,6 +131,13 @@ impl Engine {
     }
 }
 
+/// 本地文件 `path` 的地址，和引擎自己写的一模一样：媒体库按地址认文件，
+/// 界面自己拼的地址编码稍有不同，看过的进度就对不上。
+#[uniffi::export]
+pub fn file_source(path: String) -> MediaSource {
+    MediaSource::file(path)
+}
+
 /// 启动播放内核（加载 libmpv）。在挂画面之前调用；已经启动过则什么也不做。
 #[uniffi::export]
 pub fn start_player() -> Result<(), FfiError> {
@@ -145,7 +152,7 @@ pub fn player_version() -> Option<String> {
 
 /// 以后画面画进 XAML 的 `SwapChainPanel`：`panel` 是它的 `ISwapChainPanelNative` 指针，
 /// `width` × `height` 是它的像素尺寸，`scale` 是显示缩放（`XamlRoot.RasterizationScale`）。
-/// 挂上期间界面保证面板存活，并且能从别的线程调用。
+/// 在面板的界面线程上调用（交换链要在这个线程上设给面板）；挂上期间界面保证面板存活。
 #[uniffi::export]
 pub fn attach_swap_chain_panel(panel: u64, width: u32, height: u32, scale: f64) {
     nkuplay_mpv::attach(

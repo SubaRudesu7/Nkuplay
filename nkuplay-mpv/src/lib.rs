@@ -153,7 +153,7 @@ pub fn set_muted(muted: bool) {
 }
 
 /// 以后画面画进 `target`，`width` × `height` 是它的像素尺寸，`scale` 是显示缩放（像素 / DIP，
-/// 100% 时为 1）；挂上新的就放开旧的。
+/// 100% 时为 1）；挂上新的就放开旧的。XAML 面板要在它的界面线程上挂：交换链在这里设给面板。
 pub fn attach(target: Surface, width: u32, height: u32, scale: f64) {
     #[cfg(windows)]
     if let Some(kernel) = kernel::get() {

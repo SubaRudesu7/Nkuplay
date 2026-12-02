@@ -73,7 +73,8 @@ pub struct Surface {
 
 impl Surface {
     /// 为 `target` 创建 `width` × `height` 像素的交换链；界面在挂上期间保证它存活。
-    /// `scale` 是显示缩放（像素 / DIP），只对 XAML 面板有用。
+    /// `scale` 是显示缩放（像素 / DIP），只对 XAML 面板有用。交给面板的交换链还要由界面线程
+    /// 用 [`bind_panel`] 设给面板。
     pub fn attach(
         device: &ID3D11Device,
         target: crate::Surface,
@@ -122,17 +123,6 @@ impl Surface {
                     .map_err(describe)?,
             }
         };
-        if let crate::Surface::SwapChainPanel(panel) = target {
-            let panel = panel as *mut *const PanelVtbl;
-            // SAFETY: `panel` 是界面挂上时给的 `ISwapChainPanelNative`，在放开之前一直存活，
-            // 界面保证可以从这个线程调用它。
-            let result = unsafe { ((**panel).set_swap_chain)(panel.cast(), chain.as_raw()) };
-            if result < 0 {
-                return Err(format!(
-                    "the video view refused the swap chain (0x{result:08X})"
-                ));
-            }
-        }
         let mut surface = Self {
             chain,
             width,
@@ -166,6 +156,11 @@ impl Surface {
         {
             self.scale = scale;
         }
+    }
+
+    /// 交换链本身，加过一次引用的裸指针：交给别的线程用 [`bind_panel`] 设给面板。
+    pub fn chain_address(&self) -> usize {
+        self.chain.clone().into_raw() as usize
     }
 
     /// 跟随视图的新尺寸和显示缩放。返回尺寸是否真的变了。
@@ -203,6 +198,23 @@ impl Surface {
         // 下一次挂上会创建新的交换链。
         let _ = unsafe { self.chain.Present(u32::from(self.vsync), DXGI_PRESENT(0)) };
     }
+}
+
+/// 把交换链（[`Surface::chain_address`] 给的，这里接过那次引用）设给 XAML 面板 `panel`
+/// （它的 `ISwapChainPanelNative`）。WinUI 只许在面板的界面线程上设，所以由界面线程调用。
+pub fn bind_panel(panel: u64, chain: usize) -> Result<(), String> {
+    // SAFETY: `chain` 是 `chain_address` 交出的、加过引用的交换链，这里接过来，用完释放。
+    let chain = unsafe { IDXGISwapChain1::from_raw(chain as *mut c_void) };
+    let panel = panel as *mut *const PanelVtbl;
+    // SAFETY: `panel` 是界面挂上时给的 `ISwapChainPanelNative`，在放开之前一直存活，
+    // 而且这是在它的界面线程上。
+    let result = unsafe { ((**panel).set_swap_chain)(panel.cast(), chain.as_raw()) };
+    if result < 0 {
+        return Err(format!(
+            "the video view refused the swap chain (0x{result:08X})"
+        ));
+    }
+    Ok(())
 }
 
 /// 纹理的地址，用于 `mpv_d3d11_fbo`。

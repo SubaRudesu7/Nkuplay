@@ -160,15 +160,12 @@ impl Stills {
     }
 
     /// 用编译进程序的密钥，缓存放在应用的缓存文件夹里。
-    pub fn built_in() -> Self {
+    pub fn built_in(cache: Option<PathBuf>) -> Self {
         let api = option_env!("NKUPLAY_TMDB_KEY")
             .map(str::trim)
             .filter(|key| !key.is_empty())
             .map(|key| Box::new(Http::new(key)) as Box<dyn Api>);
-        Self::new(
-            api,
-            bern::storage::cache_dir().map(|dir| dir.join("stills")),
-        )
+        Self::new(api, cache.map(|dir| dir.join("stills")))
     }
 
     /// 能不能向 TMDB 取。

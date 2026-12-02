@@ -1,8 +1,8 @@
-//! Direct3D 11 部分：mpv 渲染所用的设备，以及视频视图的 `SwapChainPanel`
-//! 所显示的合成交换链。
+//! Direct3D 11 部分：mpv 渲染所用的设备，以及显示画面的交换链：交给 XAML `SwapChainPanel`
+//! 的合成交换链，或者直接画进一个窗口的交换链。
 
 use std::ffi::c_void;
-use windows::Win32::Foundation::HMODULE;
+use windows::Win32::Foundation::{HMODULE, HWND};
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_FLAG, D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
@@ -12,9 +12,9 @@ use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_ALPHA_MODE_IGNORE, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_UNKNOWN, DXGI_SAMPLE_DESC,
 };
 use windows::Win32::Graphics::Dxgi::{
-    DXGI_PRESENT, DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG,
-    DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIDevice, IDXGIFactory2,
-    IDXGIOutput, IDXGISwapChain1,
+    DXGI_MATRIX_3X2_F, DXGI_PRESENT, DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1,
+    DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT,
+    IDXGIDevice, IDXGIFactory2, IDXGIOutput, IDXGISwapChain1, IDXGISwapChain2,
 };
 use windows::core::Interface;
 
@@ -49,7 +49,7 @@ pub fn device_address(device: &ID3D11Device) -> *mut c_void {
     device.as_raw()
 }
 
-/// Bern 交过来的 `ISwapChainPanelNative`：先是 `IUnknown`，然后是 `SetSwapChain`。
+/// 界面交过来的 `ISwapChainPanelNative`：先是 `IUnknown`，然后是 `SetSwapChain`。
 /// WinUI 3 和系统 XAML 给这个接口的标识符不同，但内存布局相同，所以按布局直接调用。
 #[repr(C)]
 struct PanelVtbl {
@@ -59,21 +59,28 @@ struct PanelVtbl {
     set_swap_chain: unsafe extern "system" fn(*mut c_void, *mut c_void) -> i32,
 }
 
-/// 一个视频视图的交换链。
+/// 显示画面的交换链。
 pub struct Surface {
     chain: IDXGISwapChain1,
     width: u32,
     height: u32,
+    /// 直接画进窗口：呈现时等垂直同步，免得画面撕裂。
+    vsync: bool,
+    /// 交给 XAML 面板的：面板按 DIP 摆，缓冲区按像素，要按显示缩放缩回去。
+    panel: bool,
+    scale: f64,
 }
 
 impl Surface {
-    /// 创建 `width` × `height` 像素的交换链，交给地址为 `panel` 的面板；
-    /// 视图在挂接期间保证面板存活。
+    /// 为 `target` 创建 `width` × `height` 像素的交换链；界面在挂上期间保证它存活。
+    /// `scale` 是显示缩放（像素 / DIP），只对 XAML 面板有用。交给面板的交换链还要由界面线程
+    /// 用 [`bind_panel`] 设给面板。
     pub fn attach(
         device: &ID3D11Device,
-        panel: u64,
+        target: crate::Surface,
         width: u32,
         height: u32,
+        scale: f64,
     ) -> Result<Self, String> {
         let (width, height) = (width.max(1), height.max(1));
         let describe = |error: windows::core::Error| format!("no swap chain: {error}");
@@ -101,28 +108,64 @@ impl Surface {
                 AlphaMode: DXGI_ALPHA_MODE_IGNORE,
                 ..Default::default()
             };
-            factory
-                .CreateSwapChainForComposition(device, &description, None::<&IDXGIOutput>)
-                .map_err(describe)?
+            match target {
+                crate::Surface::SwapChainPanel(_) => factory
+                    .CreateSwapChainForComposition(device, &description, None::<&IDXGIOutput>)
+                    .map_err(describe)?,
+                crate::Surface::Window(hwnd) => factory
+                    .CreateSwapChainForHwnd(
+                        device,
+                        HWND(hwnd as *mut c_void),
+                        &description,
+                        None,
+                        None::<&IDXGIOutput>,
+                    )
+                    .map_err(describe)?,
+            }
         };
-        let panel = panel as *mut *const PanelVtbl;
-        // SAFETY: `panel` 是视图挂接时给的 `ISwapChainPanelNative`，在视图卸下之前一直存活，
-        // 并且 Bern 允许从任意线程调用它。
-        let result = unsafe { ((**panel).set_swap_chain)(panel.cast(), chain.as_raw()) };
-        if result < 0 {
-            return Err(format!(
-                "the video view refused the swap chain (0x{result:08X})"
-            ));
-        }
-        Ok(Self {
+        let mut surface = Self {
             chain,
             width,
             height,
-        })
+            vsync: matches!(target, crate::Surface::Window(_)),
+            panel: matches!(target, crate::Surface::SwapChainPanel(_)),
+            scale: 1.0,
+        };
+        surface.set_scale(scale);
+        Ok(surface)
     }
 
-    /// 跟随视图的新尺寸。返回尺寸是否真的变了。
-    pub fn resize(&mut self, width: u32, height: u32) -> Result<bool, String> {
+    /// 面板按 DIP 摆放交换链，缓冲区却是像素：不缩回去的话，缩放 150% 时画面会大出面板。
+    fn set_scale(&mut self, scale: f64) {
+        let scale = if scale.is_finite() && scale > 0.0 {
+            scale
+        } else {
+            1.0
+        };
+        if !self.panel || (scale - self.scale).abs() < 1e-6 {
+            return;
+        }
+        let inverse = DXGI_MATRIX_3X2_F {
+            _11: (1.0 / scale) as f32,
+            _22: (1.0 / scale) as f32,
+            ..Default::default()
+        };
+        // SAFETY: 对一个存活交换链的普通 COM 调用。设不上（系统太旧）就按原样显示。
+        if let Ok(chain) = self.chain.cast::<IDXGISwapChain2>()
+            && unsafe { chain.SetMatrixTransform(&inverse) }.is_ok()
+        {
+            self.scale = scale;
+        }
+    }
+
+    /// 交换链本身，加过一次引用的裸指针：交给别的线程用 [`bind_panel`] 设给面板。
+    pub fn chain_address(&self) -> usize {
+        self.chain.clone().into_raw() as usize
+    }
+
+    /// 跟随视图的新尺寸和显示缩放。返回尺寸是否真的变了。
+    pub fn resize(&mut self, width: u32, height: u32, scale: f64) -> Result<bool, String> {
+        self.set_scale(scale);
         let (width, height) = (width.max(1), height.max(1));
         if (width, height) == (self.width, self.height) {
             return Ok(false);
@@ -148,13 +191,30 @@ impl Surface {
         unsafe { self.chain.GetBuffer(0) }.map_err(|error| format!("no back buffer: {error}"))
     }
 
-    /// 把画好的内容显示出来。视图的帧时钟已经按显示器节奏安排帧，
-    /// 所以这里不再等待垂直同步。
+    /// 把画好的内容显示出来。XAML 的帧时钟已经按显示器节奏安排帧，所以交给面板的不等垂直同步；
+    /// 直接画进窗口的等。
     pub fn present(&self) {
         // SAFETY: 普通 COM 调用。呈现失败（设备丢失）表现为画面定格；
-        // 下一次挂接会创建新的交换链。
-        let _ = unsafe { self.chain.Present(0, DXGI_PRESENT(0)) };
+        // 下一次挂上会创建新的交换链。
+        let _ = unsafe { self.chain.Present(u32::from(self.vsync), DXGI_PRESENT(0)) };
     }
+}
+
+/// 把交换链（[`Surface::chain_address`] 给的，这里接过那次引用）设给 XAML 面板 `panel`
+/// （它的 `ISwapChainPanelNative`）。WinUI 只许在面板的界面线程上设，所以由界面线程调用。
+pub fn bind_panel(panel: u64, chain: usize) -> Result<(), String> {
+    // SAFETY: `chain` 是 `chain_address` 交出的、加过引用的交换链，这里接过来，用完释放。
+    let chain = unsafe { IDXGISwapChain1::from_raw(chain as *mut c_void) };
+    let panel = panel as *mut *const PanelVtbl;
+    // SAFETY: `panel` 是界面挂上时给的 `ISwapChainPanelNative`，在放开之前一直存活，
+    // 而且这是在它的界面线程上。
+    let result = unsafe { ((**panel).set_swap_chain)(panel.cast(), chain.as_raw()) };
+    if result < 0 {
+        return Err(format!(
+            "the video view refused the swap chain (0x{result:08X})"
+        ));
+    }
+    Ok(())
 }
 
 /// 纹理的地址，用于 `mpv_d3d11_fbo`。

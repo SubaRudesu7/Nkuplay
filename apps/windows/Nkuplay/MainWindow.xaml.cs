@@ -1,0 +1,265 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Nkuplay.Host;
+using uniffi.nkuplay_ffi;
+using uniffi.nkuplay_protocol;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.Graphics;
+using Windows.Storage;
+using Windows.Storage.Pickers;
+using Page = uniffi.nkuplay_protocol.Page;
+
+namespace Nkuplay;
+
+public sealed partial class MainWindow : Window
+{
+    /// <summary>文件选择器和拖进来的文件认这些扩展名为视频（和 core 的 VIDEO_EXTENSIONS 一致即可）。</summary>
+    private static readonly string[] VideoTypes =
+        [".mkv", ".mp4", ".avi", ".mov", ".webm", ".flv", ".ts", ".m2ts", ".wmv", ".rmvb", ".m4v"];
+
+    private readonly EngineHost engine;
+    /// <summary>导航里选中的页面；启动后先是“启动时打开”的那一页。</summary>
+    private Page shown = Page.Home;
+    private bool started;
+    private List<Page> navPages = [];
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        ExtendsContentIntoTitleBar = true;
+        AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
+        SetTitleBar(TitleDrag);
+        var scale = GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(this)) / 96.0;
+        // 默认 1440 × 900，放在屏幕中间；屏幕小时缩到工作区里。
+        var work = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
+        var width = Math.Min((int)(1440 * scale), work.Width);
+        var height = Math.Min((int)(900 * scale), work.Height);
+        AppWindow.MoveAndResize(new RectInt32(
+            work.X + (work.Width - width) / 2, work.Y + (work.Height - height) / 2, width, height));
+        AppWindow.Changed += (_, args) =>
+        {
+            if (args.DidPresenterChange)
+            {
+                Player.FullscreenChanged(IsFullscreen);
+            }
+        };
+        Root.Loaded += (_, _) => FitCaptionInset();
+        Root.SizeChanged += (_, _) => FitCaptionInset();
+
+        try
+        {
+            NkuplayFfiMethods.StartPlayer();
+        }
+        catch (FfiException.PlayerUnavailable error)
+        {
+            // 没有 libmpv 时照常启动，只是播不了。
+            Debug.WriteLine($"Nkuplay: {error.message}");
+        }
+
+        engine = new EngineHost(DispatcherQueue);
+        engine.StateChanged += OnState;
+        engine.EffectRequested += OnEffect;
+        engine.CommandFailed += (command, error) => Debug.WriteLine($"Nkuplay: {command}: {error.Code} {error.Message}");
+        Home.Attach(engine, this);
+        Player.Attach(engine, this);
+        Closed += (_, _) =>
+        {
+            Player.Release();
+            engine.Dispose();
+        };
+    }
+
+    internal bool IsFullscreen => AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen;
+
+    internal void SetFullscreen(bool on)
+    {
+        if (on != IsFullscreen)
+        {
+            AppWindow.SetPresenter(on ? AppWindowPresenterKind.FullScreen : AppWindowPresenterKind.Overlapped);
+        }
+    }
+
+    /// <summary>选一个视频文件打开。</summary>
+    internal async Task PickAndOpenAsync()
+    {
+        var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.VideosLibrary };
+        foreach (var type in VideoTypes)
+        {
+            picker.FileTypeFilter.Add(type);
+        }
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+        if (await picker.PickSingleFileAsync() is { } file)
+        {
+            Open(file.Path);
+        }
+    }
+
+    internal void Open(string path) =>
+        engine.Send(new Command.OpenFile(NkuplayFfiMethods.FileSource(path)));
+
+    private void OnState(State state)
+    {
+        if (!started)
+        {
+            started = true;
+            shown = state.StartPage;
+        }
+        UpdateNav(state);
+        Home.Update(state);
+        Player.Update(state);
+        Root.RequestedTheme = state.Appearance switch
+        {
+            Appearance.Light => ElementTheme.Light,
+            Appearance.Dark => ElementTheme.Dark,
+            _ => ElementTheme.Default,
+        };
+        var video = state.HasVideo;
+        if (video != (Player.Visibility == Visibility.Visible))
+        {
+            Player.Visibility = video ? Visibility.Visible : Visibility.Collapsed;
+            // 播放页盖住了标题栏：拖动窗口用播放页顶栏的空处，窗口按钮在深色的栏上用白色。
+            SetTitleBar(video ? Player.DragRegion : TitleDrag);
+            CaptionOverVideo(video);
+        }
+        ShowPage();
+    }
+
+    /// <summary>播放页开着时，按键都先交给它（快捷键不管焦点在哪个按钮上）。</summary>
+    private void OnPreviewKeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
+    {
+        if (Player.Visibility == Visibility.Visible)
+        {
+            Player.HandleKeyDown(e);
+        }
+    }
+
+    private void OnPreviewKeyUp(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
+    {
+        if (Player.Visibility == Visibility.Visible)
+        {
+            Player.HandleKeyUp(e);
+        }
+    }
+
+    /// <summary>窗口按钮的颜色：在播放页深色的顶栏上用白色，回到别的页面跟着主题。</summary>
+    private void CaptionOverVideo(bool video)
+    {
+        var bar = AppWindow.TitleBar;
+        if (video)
+        {
+            bar.ButtonForegroundColor = Microsoft.UI.Colors.White;
+            bar.ButtonHoverForegroundColor = Microsoft.UI.Colors.White;
+            bar.ButtonHoverBackgroundColor = Windows.UI.Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF);
+            bar.ButtonPressedForegroundColor = Microsoft.UI.Colors.White;
+            bar.ButtonPressedBackgroundColor = Windows.UI.Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF);
+            bar.ButtonInactiveForegroundColor = Windows.UI.Color.FromArgb(0x99, 0xFF, 0xFF, 0xFF);
+        }
+        else
+        {
+            bar.ButtonForegroundColor = null;
+            bar.ButtonHoverForegroundColor = null;
+            bar.ButtonHoverBackgroundColor = null;
+            bar.ButtonPressedForegroundColor = null;
+            bar.ButtonPressedBackgroundColor = null;
+            bar.ButtonInactiveForegroundColor = null;
+        }
+    }
+
+    /// <summary>顶栏的页面胶囊，按设置里的顺序和开关；页面没变时不重建。</summary>
+    private void UpdateNav(State state)
+    {
+        var pages = state.NavShown.Select(item => item.Page).ToList();
+        if (!pages.Contains(shown) && pages.Count > 0)
+        {
+            shown = pages[0];
+        }
+        if (!pages.SequenceEqual(navPages))
+        {
+            navPages = pages;
+            Nav.Children.Clear();
+            foreach (var page in pages)
+            {
+                var pill = new ToggleButton
+                {
+                    Content = Labels.Of(page),
+                    Style = (Style)Application.Current.Resources["NavPill"],
+                    Tag = page,
+                };
+                pill.Click += (_, _) =>
+                {
+                    shown = page;
+                    ShowPage();
+                };
+                Nav.Children.Add(pill);
+            }
+        }
+        foreach (var pill in Nav.Children.OfType<ToggleButton>())
+        {
+            pill.IsChecked = (Page)pill.Tag == shown;
+        }
+    }
+
+    private void ShowPage()
+    {
+        foreach (var pill in Nav.Children.OfType<ToggleButton>())
+        {
+            pill.IsChecked = (Page)pill.Tag == shown;
+        }
+        Home.Visibility = shown == Page.Home ? Visibility.Visible : Visibility.Collapsed;
+        NotYet.Visibility = shown == Page.Home ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void OnEffect(Effect effect)
+    {
+        switch (effect)
+        {
+            case Effect.OpenUrl open:
+                _ = Windows.System.Launcher.LaunchUriAsync(new Uri(open.Url));
+                break;
+            case Effect.RevealFolder reveal:
+                Process.Start(new ProcessStartInfo("explorer.exe", $"\"{reveal.Path}\"") { UseShellExecute = true });
+                break;
+            case Effect.Fullscreen fullscreen:
+                SetFullscreen(fullscreen.On);
+                break;
+        }
+    }
+
+    /// <summary>标题栏右边给系统的窗口按钮留出位置。</summary>
+    private void FitCaptionInset()
+    {
+        var scale = Root.XamlRoot?.RasterizationScale ?? 1.0;
+        CaptionInset.Width = new GridLength(AppWindow.TitleBar.RightInset / scale);
+    }
+
+    private void OnDragOver(object sender, DragEventArgs e)
+    {
+        if (e.DataView.Contains(StandardDataFormats.StorageItems))
+        {
+            e.AcceptedOperation = DataPackageOperation.Link;
+            e.DragUIOverride.Caption = "播放";
+        }
+    }
+
+    private async void OnDrop(object sender, DragEventArgs e)
+    {
+        if (!e.DataView.Contains(StandardDataFormats.StorageItems))
+        {
+            return;
+        }
+        var items = await e.DataView.GetStorageItemsAsync();
+        var video = items.OfType<StorageFile>()
+            .FirstOrDefault(file => VideoTypes.Contains(Path.GetExtension(file.Path).ToLowerInvariant()));
+        if (video is not null)
+        {
+            Open(video.Path);
+        }
+    }
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(IntPtr window);
+}

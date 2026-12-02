@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="Nkuplay.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:views="using:Nkuplay.Views"
+    Title="Nkuplay">
+
+    <Window.SystemBackdrop>
+        <MicaBackdrop />
+    </Window.SystemBackdrop>
+
+    <Grid x:Name="Root" AllowDrop="True" DragOver="OnDragOver" Drop="OnDrop"
+          PreviewKeyDown="OnPreviewKeyDown" PreviewKeyUp="OnPreviewKeyUp">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="48" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- 标题栏：左边“Nkuplay”和页面胶囊，中间空着的地方可以拖动窗口，右边设置，再右边是系统的窗口按钮。 -->
+        <Grid x:Name="TitleBar" Grid.Row="0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition x:Name="CaptionInset" Width="138" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="0" Text="Nkuplay" FontSize="18" FontWeight="Bold"
+                       VerticalAlignment="Center" Margin="30,0,24,0" />
+            <StackPanel x:Name="Nav" Grid.Column="1" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                <!-- 选中的那一页是浅色胶囊（不是强调色），和以前的设计一样。 -->
+                <StackPanel.Resources>
+                    <StaticResource x:Key="ToggleButtonBackgroundChecked" ResourceKey="ControlFillColorDefaultBrush" />
+                    <StaticResource x:Key="ToggleButtonBackgroundCheckedPointerOver" ResourceKey="ControlFillColorSecondaryBrush" />
+                    <StaticResource x:Key="ToggleButtonBackgroundCheckedPressed" ResourceKey="ControlFillColorTertiaryBrush" />
+                    <StaticResource x:Key="ToggleButtonForegroundChecked" ResourceKey="TextFillColorPrimaryBrush" />
+                    <StaticResource x:Key="ToggleButtonForegroundCheckedPointerOver" ResourceKey="TextFillColorPrimaryBrush" />
+                    <StaticResource x:Key="ToggleButtonForegroundCheckedPressed" ResourceKey="TextFillColorSecondaryBrush" />
+                    <StaticResource x:Key="ToggleButtonBorderBrushChecked" ResourceKey="ControlStrokeColorDefaultBrush" />
+                </StackPanel.Resources>
+            </StackPanel>
+            <Border x:Name="TitleDrag" Grid.Column="2" Background="Transparent" />
+            <Button Grid.Column="3" x:Name="SettingsButton" Width="32" Height="32" Padding="0" CornerRadius="16"
+                    VerticalAlignment="Center" Margin="0,0,16,0" ToolTipService.ToolTip="设置" IsEnabled="False">
+                <FontIcon Glyph="&#xE713;" FontSize="16" />
+            </Button>
+        </Grid>
+
+        <!-- 各页的内容。 -->
+        <Grid Grid.Row="1">
+            <views:HomeView x:Name="Home" />
+            <TextBlock x:Name="NotYet" Visibility="Collapsed" Text="这一页还没做到 Windows 版里" Opacity="0.6"
+                       HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="16" />
+        </Grid>
+
+        <!-- 打开了视频：播放页盖满整个窗口（连标题栏一起）。 -->
+        <views:PlayerView x:Name="Player" Grid.Row="0" Grid.RowSpan="2" Visibility="Collapsed" />
+    </Grid>
+</Window>

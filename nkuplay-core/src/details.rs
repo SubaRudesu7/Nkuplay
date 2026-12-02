@@ -72,13 +72,10 @@ impl Source {
     }
 
     /// 用编译进程序的凭证，缓存放在应用的缓存文件夹里。
-    pub fn built_in() -> Self {
+    pub fn built_in(cache: Option<PathBuf>) -> Self {
         let api = Credentials::built_in()
             .map(|credentials| Box::new(Client::new(credentials)) as Box<dyn Api>);
-        Self::new(
-            api,
-            bern::storage::cache_dir().map(|dir| dir.join("bangumi")),
-        )
+        Self::new(api, cache.map(|dir| dir.join("bangumi")))
     }
 
     /// 能不能向弹弹play 取。

@@ -4,8 +4,7 @@
 use crate::library::{ShelfItem, Watched};
 use crate::settings;
 use crate::{NkuplayEngine, unix_now};
-use bern::CommandError;
-use nkuplay_protocol::nkuplay::{LibraryFilter, LibrarySort, Series};
+use nkuplay_protocol::{CommandError, Effect, LibraryFilter, LibrarySort, Series};
 use std::collections::{BTreeMap, HashMap};
 
 /// 一部番看到哪里。
@@ -94,8 +93,8 @@ impl NkuplayEngine {
         self.state.count_unwatched = count(LibraryFilter::Unwatched);
         self.state.count_finished = count(LibraryFilter::Finished);
         let sort = settings::library_sort_of(&self.settings.library_sort);
-        self.state.library_sort = sort.clone();
-        let filter = self.state.library_filter.clone();
+        self.state.library_sort = sort;
+        let filter = self.state.library_filter;
         let mut shown: Vec<Series> = all
             .iter()
             .filter(|series| filter == LibraryFilter::All || filter_of(series) == filter)
@@ -235,13 +234,16 @@ impl NkuplayEngine {
     }
 
     /// 打开“继续”那一集所在的文件夹。
-    pub(crate) fn reveal_series_at(&self, id: i64) -> Result<(), CommandError> {
+    pub(crate) fn reveal_series_at(&mut self, id: i64) -> Result<(), CommandError> {
         let url = self.resume_url(id)?;
         let path = std::path::PathBuf::from(nkuplay_mpv::location(&url));
         let folder = path
             .parent()
             .ok_or_else(|| CommandError::new("no_folder", "the episode is not in a folder"))?;
-        bern::platform::open_path(folder)
+        self.effects.push(Effect::RevealFolder {
+            path: folder.to_string_lossy().into_owned(),
+        });
+        Ok(())
     }
 }
 

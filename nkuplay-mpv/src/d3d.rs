@@ -1,8 +1,8 @@
-//! Direct3D 11 部分：mpv 渲染所用的设备，以及视频视图的 `SwapChainPanel`
-//! 所显示的合成交换链。
+//! Direct3D 11 部分：mpv 渲染所用的设备，以及显示画面的交换链：交给 XAML `SwapChainPanel`
+//! 的合成交换链，或者直接画进一个窗口的交换链。
 
 use std::ffi::c_void;
-use windows::Win32::Foundation::HMODULE;
+use windows::Win32::Foundation::{HMODULE, HWND};
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_CREATE_DEVICE_FLAG, D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
@@ -49,7 +49,7 @@ pub fn device_address(device: &ID3D11Device) -> *mut c_void {
     device.as_raw()
 }
 
-/// Bern 交过来的 `ISwapChainPanelNative`：先是 `IUnknown`，然后是 `SetSwapChain`。
+/// 界面交过来的 `ISwapChainPanelNative`：先是 `IUnknown`，然后是 `SetSwapChain`。
 /// WinUI 3 和系统 XAML 给这个接口的标识符不同，但内存布局相同，所以按布局直接调用。
 #[repr(C)]
 struct PanelVtbl {
@@ -59,19 +59,20 @@ struct PanelVtbl {
     set_swap_chain: unsafe extern "system" fn(*mut c_void, *mut c_void) -> i32,
 }
 
-/// 一个视频视图的交换链。
+/// 显示画面的交换链。
 pub struct Surface {
     chain: IDXGISwapChain1,
     width: u32,
     height: u32,
+    /// 直接画进窗口：呈现时等垂直同步，免得画面撕裂。
+    vsync: bool,
 }
 
 impl Surface {
-    /// 创建 `width` × `height` 像素的交换链，交给地址为 `panel` 的面板；
-    /// 视图在挂接期间保证面板存活。
+    /// 为 `target` 创建 `width` × `height` 像素的交换链；界面在挂上期间保证它存活。
     pub fn attach(
         device: &ID3D11Device,
-        panel: u64,
+        target: crate::Surface,
         width: u32,
         height: u32,
     ) -> Result<Self, String> {
@@ -101,23 +102,37 @@ impl Surface {
                 AlphaMode: DXGI_ALPHA_MODE_IGNORE,
                 ..Default::default()
             };
-            factory
-                .CreateSwapChainForComposition(device, &description, None::<&IDXGIOutput>)
-                .map_err(describe)?
+            match target {
+                crate::Surface::SwapChainPanel(_) => factory
+                    .CreateSwapChainForComposition(device, &description, None::<&IDXGIOutput>)
+                    .map_err(describe)?,
+                crate::Surface::Window(hwnd) => factory
+                    .CreateSwapChainForHwnd(
+                        device,
+                        HWND(hwnd as *mut c_void),
+                        &description,
+                        None,
+                        None::<&IDXGIOutput>,
+                    )
+                    .map_err(describe)?,
+            }
         };
-        let panel = panel as *mut *const PanelVtbl;
-        // SAFETY: `panel` 是视图挂接时给的 `ISwapChainPanelNative`，在视图卸下之前一直存活，
-        // 并且 Bern 允许从任意线程调用它。
-        let result = unsafe { ((**panel).set_swap_chain)(panel.cast(), chain.as_raw()) };
-        if result < 0 {
-            return Err(format!(
-                "the video view refused the swap chain (0x{result:08X})"
-            ));
+        if let crate::Surface::SwapChainPanel(panel) = target {
+            let panel = panel as *mut *const PanelVtbl;
+            // SAFETY: `panel` 是界面挂上时给的 `ISwapChainPanelNative`，在放开之前一直存活，
+            // 界面保证可以从这个线程调用它。
+            let result = unsafe { ((**panel).set_swap_chain)(panel.cast(), chain.as_raw()) };
+            if result < 0 {
+                return Err(format!(
+                    "the video view refused the swap chain (0x{result:08X})"
+                ));
+            }
         }
         Ok(Self {
             chain,
             width,
             height,
+            vsync: matches!(target, crate::Surface::Window(_)),
         })
     }
 
@@ -148,12 +163,12 @@ impl Surface {
         unsafe { self.chain.GetBuffer(0) }.map_err(|error| format!("no back buffer: {error}"))
     }
 
-    /// 把画好的内容显示出来。视图的帧时钟已经按显示器节奏安排帧，
-    /// 所以这里不再等待垂直同步。
+    /// 把画好的内容显示出来。XAML 的帧时钟已经按显示器节奏安排帧，所以交给面板的不等垂直同步；
+    /// 直接画进窗口的等。
     pub fn present(&self) {
         // SAFETY: 普通 COM 调用。呈现失败（设备丢失）表现为画面定格；
-        // 下一次挂接会创建新的交换链。
-        let _ = unsafe { self.chain.Present(0, DXGI_PRESENT(0)) };
+        // 下一次挂上会创建新的交换链。
+        let _ = unsafe { self.chain.Present(u32::from(self.vsync), DXGI_PRESENT(0)) };
     }
 }
 

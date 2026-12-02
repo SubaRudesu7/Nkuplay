@@ -1,13 +1,12 @@
 [package]
 name = "nkuplay-mpv"
-description = "Nkuplay: libmpv as the media kernel"
+description = "Nkuplay: libmpv as the playback kernel"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish = false
 
 [dependencies]
-bern.workspace = true
 nkuplay-danmaku.workspace = true
 
 [target.'cfg(windows)'.dependencies]

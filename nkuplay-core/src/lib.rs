@@ -357,9 +357,11 @@ pub struct Dirs {
 impl NkuplayEngine {
     /// 正式运行用的引擎：用编译进程序的凭证，文件存在 `dirs` 里，后台的事各开一个线程做。
     pub fn built_in(dirs: Dirs) -> Self {
-        // 有 libmpv 时视频由它播放。测试不需要。
+        // 视频由 libmpv 播放；没能启动时应用照常运行，只是播不了。测试不需要它。
         #[cfg(not(test))]
-        nkuplay_mpv::install();
+        if let Err(reason) = nkuplay_mpv::start() {
+            eprintln!("nkuplay: libmpv is not used: {reason}");
+        }
         let cache = dirs.cache;
         Self::new(
             Loader::built_in(cache.clone()).map(Arc::new),

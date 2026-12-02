@@ -1,12 +1,11 @@
-//! 把 libmpv 作为 Bern 的媒体内核。
+//! libmpv 内核。
 //!
-//! 一个线程独占 mpv 实例、它的渲染上下文、Direct3D 设备，以及当前显示视频的那个视图的
-//! 交换链。Bern 的调用来自其他线程（请求在发起它的线程上，表面在 UI 线程上，
-//! 帧在帧时钟线程上），都以消息的形式发给这个线程，所以 mpv 和 Direct3D 的东西
-//! 不会被多个线程共享。
+//! 一个线程独占 mpv 实例、它的渲染上下文、Direct3D 设备，以及当前显示视频的那个表面的
+//! 交换链。别的线程的调用（命令来自引擎，表面来自 UI 线程，帧来自帧时钟）都以消息的形式
+//! 发给这个线程，所以 mpv 和 Direct3D 的东西不会被多个线程共享。
 //!
-//! 只有一个 mpv 实例，所以同一时间只有一个播放器在播：最后加载的那个。
-//! 它的画面显示在最后挂接的视图里。
+//! 只有一个 mpv 实例，所以同一时间只播一个视频：最后加载的那个。
+//! 它的画面显示在最后挂上的表面里。
 //!
 //! 弹幕：每次帧时钟来一帧，按平滑后的播放时间算出屏上的弹幕，用 `osd-overlay` 交给 mpv。
 //! 弹幕变了就把当前这一帧视频重画一遍，所以 24 帧的片子上弹幕也按屏幕刷新率滚动。
@@ -14,11 +13,7 @@
 use crate::d3d::{self, Surface};
 use crate::sys::{self, Mpv};
 use crate::url::to_mpv_location;
-use bern::CommandError;
-use bern::media::kernel::{
-    ExecOp, ExecRequest, FrameTiming, KernelHub, MediaCapabilities, MediaExecutor, MediaKernel,
-    Observation, Phase, SurfaceHandle, SurfaceKind, SurfaceSize, VideoSurface,
-};
+use crate::{Observation, Phase};
 use nkuplay_danmaku::{CANVAS_HEIGHT, Clock, Comment, Config, Layout, Measure, Track};
 use std::ffi::{CStr, CString, c_int, c_void};
 use std::path::PathBuf;
@@ -30,25 +25,41 @@ use windows::Win32::Graphics::Direct3D11::ID3D11Device;
 
 /// 没有请求时，多久读取并上报一次播放器状态。
 const REPORT_EVERY: Duration = Duration::from_millis(100);
-/// 视图等待内核放开它的表面的最长时间。
+/// 界面等待内核放开它的表面的最长时间。
 const DETACH_TIMEOUT: Duration = Duration::from_secs(2);
 /// 应用退出时等 mpv 关掉的最长时间。
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
 
+/// 播放器的基本操作。
+pub enum Op {
+    Load(String),
+    Unload,
+    Play,
+    Pause,
+    /// 跳到第几毫秒。
+    Seek(i64),
+    /// 0 到 1。
+    SetVolume(f64),
+    SetMuted(bool),
+}
+
+/// 收播放器状态的回调。
+pub type Observer = Box<dyn Fn(Observation) + Send>;
+
 enum Message {
-    Hub(Option<Arc<dyn KernelHub>>),
-    Execute(ExecRequest),
+    /// 以后播放器的状态变了就交给它；为空时不再交。
+    Observer(Option<Observer>),
+    Execute(Op),
     Attach {
-        view: String,
-        panel: u64,
-        size: SurfaceSize,
+        target: crate::Surface,
+        width: u32,
+        height: u32,
     },
     Resize {
-        view: String,
-        size: SurfaceSize,
+        width: u32,
+        height: u32,
     },
     Detach {
-        view: String,
         done: Sender<()>,
     },
     Frame,
@@ -75,12 +86,22 @@ enum Message {
 /// 画弹幕用的 OSD 叠加层编号。
 const DANMAKU_OVERLAY: &CStr = c"1";
 
-/// 装上的内核，供引擎交弹幕用。
+/// 启动了的内核。
 static KERNEL: OnceLock<Arc<MpvKernel>> = OnceLock::new();
 
-/// 记下装上的内核。
-pub fn remember(kernel: &Arc<MpvKernel>) {
-    let _ = KERNEL.set(Arc::clone(kernel));
+/// 启动内核；已经启动过则什么也不做。不成功时说明原因，下次调用再试。
+pub fn start() -> Result<(), String> {
+    static STARTING: Mutex<()> = Mutex::new(());
+    let _starting = STARTING.lock().unwrap_or_else(|e| e.into_inner());
+    if KERNEL.get().is_none() {
+        let _ = KERNEL.set(MpvKernel::start()?);
+    }
+    Ok(())
+}
+
+/// 启动了的内核；没有时为空。
+pub fn get() -> Option<&'static Arc<MpvKernel>> {
+    KERNEL.get()
 }
 
 /// 把弹幕交给内核线程；没有内核时什么也不做。
@@ -206,80 +227,57 @@ impl MpvKernel {
         // 这个线程只随进程结束，所以发送失败说明它 panic 了；已经没有谁能播放了。
         let _ = self.messages.lock().expect("kernel messages").send(message);
     }
-}
 
-impl MediaExecutor for MpvKernel {
-    fn execute(&self, request: ExecRequest) {
-        self.send(Message::Execute(request));
-    }
-}
-
-impl MediaKernel for MpvKernel {
-    fn capabilities(&self) -> MediaCapabilities {
-        MediaCapabilities {
-            backend: "libmpv".into(),
-            backend_version: self.version.clone(),
-            background_playback: true,
-            multi_view: false,
-        }
+    /// mpv 报告的自身版本，例如 `v0.42.0`。
+    pub fn version(&self) -> &str {
+        &self.version
     }
 
-    fn surfaces(&self) -> Vec<SurfaceKind> {
-        vec![SurfaceKind::SwapChainPanel]
+    /// 以后播放器的状态变了就交给 `observer`（在内核线程上调用）；为空时不再交。
+    pub fn observe(&self, observer: Option<Observer>) {
+        self.send(Message::Observer(observer));
     }
 
-    fn attached(&self, hub: Arc<dyn KernelHub>) {
-        self.send(Message::Hub(Some(hub)));
+    /// 排进一个播放操作。失败只记日志：打开失败会在状态里报成 [`Phase::Failed`]。
+    pub fn execute(&self, op: Op) {
+        self.send(Message::Execute(op));
     }
 
-    /// 只在应用退出时调用（`bern_app_stop`）。除了停下播放，还要把 mpv 整个关掉并等它关完：
-    /// 应用的播放器（`#[bern::players]`）在窗口关闭后仍留着，mpv 还开着文件、音频和解码线程；
-    /// 不关就让进程直接结束的话，进程退出时会卡住，窗口没了、进程却一直留在后台。
-    fn detached(&self) {
-        self.send(Message::Hub(None));
-        let (finished, done) = channel();
-        self.send(Message::Shutdown(finished));
-        let _ = done.recv_timeout(SHUTDOWN_TIMEOUT);
-    }
-
-    fn attach_surface(&self, view: &str, _player: &str, surface: VideoSurface) {
-        if let SurfaceHandle::SwapChainPanel(panel) = surface.handle {
-            self.send(Message::Attach {
-                view: view.into(),
-                panel,
-                size: surface.size,
-            });
-        }
-    }
-
-    fn resize_surface(&self, view: &str, size: SurfaceSize) {
-        self.send(Message::Resize {
-            view: view.into(),
-            size,
+    /// 以后画面画进 `target`，`width` × `height` 是它的像素尺寸。挂上新的就放开旧的。
+    pub fn attach(&self, target: crate::Surface, width: u32, height: u32) {
+        self.send(Message::Attach {
+            target,
+            width,
+            height,
         });
     }
 
-    fn detach_surface(&self, view: &str) {
+    pub fn resize(&self, width: u32, height: u32) {
+        self.send(Message::Resize { width, height });
+    }
+
+    /// 放开表面，等内核线程丢掉交换链才返回：返回后界面就可以释放它了。
+    pub fn detach(&self) {
         let (done, released) = channel();
-        self.send(Message::Detach {
-            view: view.into(),
-            done,
-        });
-        // 本函数返回后视图就会释放面板，所以要等到线程丢掉交换链。
+        self.send(Message::Detach { done });
         let _ = released.recv_timeout(DETACH_TIMEOUT);
     }
 
-    fn frame(&self, _view: &str, _timing: FrameTiming) {
+    /// 帧时钟来了一帧：按播放位置更新弹幕，有新画面就画。已经有一帧在排队时不再排。
+    pub fn frame(&self) {
         if !self.frame_pending.swap(true, Ordering::AcqRel) {
             self.send(Message::Frame);
         }
     }
-}
 
-/// 面板正在显示画面的那个视图。
-struct Shown {
-    view: String,
-    surface: Surface,
+    /// 应用退出时调用：停下播放，把 mpv 整个关掉并等它关完。mpv 还开着文件、音频和解码线程，
+    /// 不关就让进程直接结束的话，进程退出时会卡住，窗口没了、进程却一直留在后台。
+    pub fn shutdown(&self) {
+        self.send(Message::Observer(None));
+        let (finished, done) = channel();
+        self.send(Message::Shutdown(finished));
+        let _ = done.recv_timeout(SHUTDOWN_TIMEOUT);
+    }
 }
 
 struct Worker {
@@ -288,11 +286,8 @@ struct Worker {
     render: *mut sys::RenderContext,
     device: ID3D11Device,
     frame_pending: Arc<AtomicBool>,
-    hub: Option<Arc<dyn KernelHub>>,
-    shown: Option<Shown>,
-    /// mpv 正在为哪个播放器播放，以及它的片源版本。
-    player: Option<String>,
-    source_version: u64,
+    observer: Option<Observer>,
+    shown: Option<Surface>,
     /// 已发出 `loadfile`，mpv 还没有打开文件。
     loading: bool,
     /// mpv 已打开一个文件。
@@ -348,7 +343,10 @@ impl Worker {
         option(c"keep-open", c"yes");
         // 默认用视频自带的字幕：优先简体中文、再繁体；都没有时也选第一条
         // （很多压制组的字幕轨不标“默认”，mpv 本来就一条都不选）。
-        option(c"slang", c"zh-Hans,zh-CN,chs,sc,zh,zho,chi,zh-Hant,zh-TW,cht,tc");
+        option(
+            c"slang",
+            c"zh-Hans,zh-CN,chs,sc,zh,zho,chi,zh-Hant,zh-TW,cht,tc",
+        );
         option(c"subs-fallback", c"yes");
         // 继续播放卡片上的画面：存成 JPEG，小一些。
         option(c"screenshot-format", c"jpg");
@@ -406,10 +404,8 @@ impl Worker {
             render,
             device,
             frame_pending,
-            hub: None,
+            observer: None,
             shown: None,
-            player: None,
-            source_version: 0,
             loading: false,
             loaded: false,
             error: None,
@@ -448,51 +444,44 @@ impl Worker {
 
     fn handle(&mut self, message: Message) {
         match message {
-            Message::Hub(hub) => {
-                if hub.is_none() {
-                    // 停止失败也没有谁可以通知了。
-                    let _ = self.command(&[c"stop"]);
-                    self.player = None;
-                }
-                self.hub = hub;
+            Message::Observer(observer) => {
+                self.observer = observer;
                 self.reported = None;
             }
-            Message::Execute(request) => {
-                let id = request.request;
-                let result = self.execute(request);
-                if let Some(hub) = &self.hub {
-                    hub.complete(id, result);
+            Message::Execute(op) => {
+                if let Err(error) = self.execute(op) {
+                    eprintln!("nkuplay-mpv: {error}");
                 }
                 self.drain_events();
                 self.report();
             }
-            Message::Attach { view, panel, size } => {
-                // 先放开上一个视图的交换链，再创建这一个。
+            Message::Attach {
+                target,
+                width,
+                height,
+            } => {
+                // 先放开上一个表面的交换链，再创建这一个。
                 self.shown = None;
-                match Surface::attach(&self.device, panel, size.width, size.height) {
+                match Surface::attach(&self.device, target, width, height) {
                     Ok(surface) => {
-                        self.shown = Some(Shown { view, surface });
-                        self.canvas = (size.width, size.height);
+                        self.shown = Some(surface);
+                        self.canvas = (width, height);
                         self.redraw = true;
                     }
                     Err(reason) => eprintln!("nkuplay-mpv: {reason}"),
                 }
             }
-            Message::Resize { view, size } => {
-                if let Some(shown) = &mut self.shown
-                    && shown.view == view
-                {
-                    self.canvas = (size.width, size.height);
-                    match shown.surface.resize(size.width, size.height) {
+            Message::Resize { width, height } => {
+                if let Some(surface) = &mut self.shown {
+                    self.canvas = (width, height);
+                    match surface.resize(width, height) {
                         Ok(changed) => self.redraw |= changed,
                         Err(reason) => eprintln!("nkuplay-mpv: {reason}"),
                     }
                 }
             }
-            Message::Detach { view, done } => {
-                if self.shown.as_ref().is_some_and(|shown| shown.view == view) {
-                    self.shown = None;
-                }
+            Message::Detach { done } => {
+                self.shown = None;
                 let _ = done.send(());
             }
             Message::Frame => {
@@ -513,7 +502,7 @@ impl Worker {
             Message::Command(words) => {
                 let words: Vec<&CStr> = words.iter().map(CString::as_c_str).collect();
                 if let Err(error) = self.command(&words) {
-                    eprintln!("nkuplay-mpv: {}", error.message);
+                    eprintln!("nkuplay-mpv: {error}");
                 }
                 self.redraw = true;
             }
@@ -623,7 +612,7 @@ impl Worker {
                 }
                 self.redraw = true;
             }
-            Err(error) => eprintln!("nkuplay-mpv: {}", error.message),
+            Err(error) => eprintln!("nkuplay-mpv: {error}"),
         }
     }
 
@@ -665,10 +654,14 @@ impl Worker {
             .and_then(|text| text.parse::<usize>().ok())
             .unwrap_or(0);
         (0..count)
-            .filter(|index| self.text(&format!("track-list/{index}/type")).as_deref() == Some("sub"))
+            .filter(|index| {
+                self.text(&format!("track-list/{index}/type")).as_deref() == Some("sub")
+            })
             .filter_map(|index| {
                 let id = self.text(&format!("track-list/{index}/id"))?.parse().ok()?;
-                let flag = |name: &str| self.text(&format!("track-list/{index}/{name}")).as_deref() == Some("yes");
+                let flag = |name: &str| {
+                    self.text(&format!("track-list/{index}/{name}")).as_deref() == Some("yes")
+                };
                 Some(crate::SubtitleTrack {
                     id,
                     title: self.text(&format!("track-list/{index}/title")),
@@ -744,7 +737,7 @@ impl Worker {
 
     /// 有新画面或表面需要重画时，把 mpv 当前的画面画进正在显示的视图。
     fn draw(&mut self) {
-        let Some(shown) = &self.shown else {
+        let Some(surface) = &self.shown else {
             return;
         };
         // SAFETY: `render` 在 worker 的整个生命周期内都有效。
@@ -752,7 +745,7 @@ impl Worker {
         if update & sys::RENDER_UPDATE_FRAME == 0 && !self.redraw {
             return;
         }
-        let texture = match shown.surface.back_buffer() {
+        let texture = match surface.back_buffer() {
             Ok(texture) => texture,
             Err(reason) => {
                 eprintln!("nkuplay-mpv: {reason}");
@@ -789,28 +782,17 @@ impl Worker {
             );
             return;
         }
-        shown.surface.present();
+        surface.present();
         // SAFETY: 同上。
         unsafe { (self.mpv.render_context_report_swap)(self.render) };
         self.redraw = false;
     }
 
-    fn execute(&mut self, request: ExecRequest) -> Result<(), CommandError> {
-        if request.source_version < self.source_version
-            && self.player.as_deref() == Some(request.player.as_str())
-        {
-            return Err(CommandError::new(
-                "stale_source",
-                "the player already runs a newer source",
-            ));
-        }
-        match request.op {
-            ExecOp::Load { url } => {
-                let location = CString::new(to_mpv_location(&url)).map_err(|_| {
-                    CommandError::new("media_failed", "the media location contains a NUL")
-                })?;
-                self.player = Some(request.player);
-                self.source_version = request.source_version;
+    fn execute(&mut self, op: Op) -> Result<(), String> {
+        match op {
+            Op::Load(url) => {
+                let location = CString::new(to_mpv_location(&url))
+                    .map_err(|_| "the media location contains a NUL".to_string())?;
                 self.loading = true;
                 self.loaded = false;
                 self.error = None;
@@ -829,29 +811,27 @@ impl Worker {
                     None => self.command(&[c"loadfile", &location]),
                 }
             }
-            ExecOp::Unload | ExecOp::Release => {
+            Op::Unload => {
                 self.loading = false;
                 self.loaded = false;
                 self.error = None;
                 self.command(&[c"stop"])
             }
-            ExecOp::Play => {
+            Op::Play => {
                 // 在文件末尾再次播放，就从头开始。
                 if self.flag(c"eof-reached").unwrap_or(false) {
                     self.command(&[c"seek", c"0", c"absolute"])?;
                 }
                 self.set_flag(c"pause", false)
             }
-            ExecOp::Pause => self.set_flag(c"pause", true),
-            ExecOp::Seek { position_ms } => {
+            Op::Pause => self.set_flag(c"pause", true),
+            Op::Seek(position_ms) => {
                 let seconds = CString::new(format!("{:.3}", position_ms as f64 / 1000.0))
                     .expect("a number has no NUL");
                 self.command(&[c"seek", &seconds, c"absolute"])
             }
-            ExecOp::SetVolume { volume } => {
-                self.set_double(c"volume", volume.clamp(0.0, 1.0) * 100.0)
-            }
-            ExecOp::SetMuted { muted } => self.set_flag(c"mute", muted),
+            Op::SetVolume(volume) => self.set_double(c"volume", volume.clamp(0.0, 1.0) * 100.0),
+            Op::SetMuted(muted) => self.set_flag(c"mute", muted),
         }
     }
 
@@ -903,15 +883,17 @@ impl Worker {
         }
     }
 
-    /// 播放器的状态变了时，告诉 hub 它在做什么。
+    /// 播放器的状态变了时，交给观察者。
     fn report(&mut self) {
         self.last_report = Instant::now();
-        let (Some(hub), Some(player)) = (&self.hub, &self.player) else {
+        if self.observer.is_none() {
             return;
-        };
+        }
         let observation = self.observe();
         if self.reported.as_ref() != Some(&observation) {
-            hub.observe(player, self.source_version, observation.clone());
+            if let Some(observer) = &self.observer {
+                observer(observation.clone());
+            }
             self.reported = Some(observation);
         }
     }
@@ -952,14 +934,11 @@ impl Worker {
         }
     }
 
-    fn failed(&self, what: &str, code: c_int) -> CommandError {
-        CommandError::new(
-            "media_failed",
-            format!("{what}: {}", self.mpv.error_text(code)),
-        )
+    fn failed(&self, what: &str, code: c_int) -> String {
+        format!("{what}: {}", self.mpv.error_text(code))
     }
 
-    fn command(&self, words: &[&CStr]) -> Result<(), CommandError> {
+    fn command(&self, words: &[&CStr]) -> Result<(), String> {
         let mut arguments = words
             .iter()
             .map(|word| word.as_ptr())
@@ -1016,7 +995,7 @@ impl Worker {
         (code >= 0 && value.is_finite()).then_some(value)
     }
 
-    fn set_flag(&self, name: &CStr, value: bool) -> Result<(), CommandError> {
+    fn set_flag(&self, name: &CStr, value: bool) -> Result<(), String> {
         let mut value = c_int::from(value);
         // SAFETY: 标志从一个 C int 写入。
         let code = unsafe {
@@ -1033,7 +1012,7 @@ impl Worker {
         Ok(())
     }
 
-    fn set_double(&self, name: &CStr, mut value: f64) -> Result<(), CommandError> {
+    fn set_double(&self, name: &CStr, mut value: f64) -> Result<(), String> {
         // SAFETY: double 从一个 double 写入。
         let code = unsafe {
             (self.mpv.set_property)(

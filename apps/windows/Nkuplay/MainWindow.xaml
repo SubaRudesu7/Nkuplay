@@ -73,6 +73,9 @@
             </Button>
         </Grid>
 
+        <!-- 番剧详情：盖满整个窗口（连标题栏一起）；播放时还挂在播放页下面。 -->
+        <views:DetailsView x:Name="Details" Grid.Row="0" Grid.RowSpan="2" Visibility="Collapsed" />
+
         <!-- 打开了视频：播放页盖满整个窗口（连标题栏一起）。 -->
         <views:PlayerView x:Name="Player" Grid.Row="0" Grid.RowSpan="2" Visibility="Collapsed" />
     </Grid>

@@ -26,6 +26,8 @@ public sealed partial class MainWindow : Window
     private Page shown = Page.Home;
     private bool started;
     private List<Page> navPages = [];
+    /// <summary>现在拖动窗口用的区域。</summary>
+    private UIElement? titleDrag;
 
     public MainWindow()
     {
@@ -67,6 +69,7 @@ public sealed partial class MainWindow : Window
         Home.Attach(engine, this);
         Home.HeroUnderTitleBarChanged += _ => UpdateTitleBar();
         LibraryPage.Attach(engine, this);
+        Details.Attach(engine);
         Player.Attach(engine, this);
         Player.BarsShownChanged += _ => UpdateCaption();
         Closed += (_, _) =>
@@ -133,6 +136,8 @@ public sealed partial class MainWindow : Window
         UpdateNav(state);
         Home.Update(state);
         LibraryPage.Update(state);
+        Details.Update(state);
+        Details.Visibility = state.DetailOpen ? Visibility.Visible : Visibility.Collapsed;
         Player.Update(state);
         Root.RequestedTheme = state.Appearance switch
         {
@@ -141,13 +146,15 @@ public sealed partial class MainWindow : Window
             _ => ElementTheme.Default,
         };
         var video = state.HasVideo;
-        if (video != (Player.Visibility == Visibility.Visible))
+        Player.Visibility = video ? Visibility.Visible : Visibility.Collapsed;
+        // 播放页、详情页盖住了标题栏：拖动窗口用它们顶上那一行的空处。
+        var drag = video ? Player.DragRegion : state.DetailOpen ? Details.DragRegion : TitleDrag;
+        if (drag != titleDrag)
         {
-            Player.Visibility = video ? Visibility.Visible : Visibility.Collapsed;
-            // 播放页盖住了标题栏：拖动窗口用播放页顶栏的空处，窗口按钮在深色的栏上用白色。
-            SetTitleBar(video ? Player.DragRegion : TitleDrag);
-            UpdateTitleBar();
+            titleDrag = drag;
+            SetTitleBar(drag);
         }
+        UpdateTitleBar();
         ShowPage();
     }
 
@@ -158,7 +165,7 @@ public sealed partial class MainWindow : Window
     private void UpdateTitleBar()
     {
         var video = Player.Visibility == Visibility.Visible;
-        var onHome = shown == Page.Home && !video;
+        var onHome = shown == Page.Home && !video && Details.Visibility != Visibility.Visible;
         var hero = onHome && Home.HeroUnderTitleBar;
         TitleBar.RequestedTheme = hero ? ElementTheme.Dark : ElementTheme.Default;
         TitleHeroShade.Opacity = hero ? 1 : 0;
@@ -173,6 +180,12 @@ public sealed partial class MainWindow : Window
         if (Player.Visibility == Visibility.Visible)
         {
             Player.HandleKeyDown(e);
+        }
+        else if (Details.Visibility == Visibility.Visible && e.Key == Windows.System.VirtualKey.Escape)
+        {
+            // 详情页上 Esc 是返回；播放时 Esc 留给播放页（退出全屏）。
+            engine.Send(new Command.CloseDetails());
+            e.Handled = true;
         }
     }
 

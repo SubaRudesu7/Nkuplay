@@ -14,6 +14,18 @@ internal static class Labels
         _ => page.ToString(),
     };
 
+    public static string Of(Weekday day) => day switch
+    {
+        Weekday.Monday => "周一",
+        Weekday.Tuesday => "周二",
+        Weekday.Wednesday => "周三",
+        Weekday.Thursday => "周四",
+        Weekday.Friday => "周五",
+        Weekday.Saturday => "周六",
+        Weekday.Sunday => "周日",
+        _ => day.ToString(),
+    };
+
     /// <summary>播到哪里，例如 <c>12:34</c>；一小时以上写成 <c>1:02:03</c>。</summary>
     public static string Clock(double seconds, bool hours)
     {

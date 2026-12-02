@@ -65,6 +65,7 @@ public sealed partial class MainWindow : Window
         engine.EffectRequested += OnEffect;
         engine.CommandFailed += (command, error) => Debug.WriteLine($"Nkuplay: {command}: {error.Code} {error.Message}");
         Home.Attach(engine, this);
+        Home.HeroUnderTitleBarChanged += _ => UpdateTitleBar();
         Player.Attach(engine, this);
         Closed += (_, _) =>
         {
@@ -101,6 +102,25 @@ public sealed partial class MainWindow : Window
     internal void Open(string path) =>
         engine.Send(new Command.OpenFile(NkuplayFfiMethods.FileSource(path)));
 
+    /// <summary>选一个放番剧的文件夹加进媒体库。</summary>
+    internal async Task PickAndAddFolderAsync()
+    {
+        var picker = new FolderPicker { SuggestedStartLocation = PickerLocationId.VideosLibrary };
+        picker.FileTypeFilter.Add("*");
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+        if (await picker.PickSingleFolderAsync() is { } folder)
+        {
+            engine.Send(new Command.AddFolder(NkuplayFfiMethods.FileSource(folder.Path)));
+        }
+    }
+
+    /// <summary>换到导航里的一页（首页上的“观看历史 ›”这些链接也用它）。</summary>
+    internal void Navigate(Page page)
+    {
+        shown = page;
+        ShowPage();
+    }
+
     private void OnState(State state)
     {
         if (!started)
@@ -123,9 +143,24 @@ public sealed partial class MainWindow : Window
             Player.Visibility = video ? Visibility.Visible : Visibility.Collapsed;
             // 播放页盖住了标题栏：拖动窗口用播放页顶栏的空处，窗口按钮在深色的栏上用白色。
             SetTitleBar(video ? Player.DragRegion : TitleDrag);
-            CaptionOverVideo(video);
+            UpdateTitleBar();
         }
         ShowPage();
+    }
+
+    /// <summary>
+    /// 标题栏的样子：在播放页上（窗口按钮用白色）、压在首页大图上（白字，垫一层暗色），
+    /// 或者首页的内容滚到它下面（垫页面底色），其他页面什么也不垫。
+    /// </summary>
+    private void UpdateTitleBar()
+    {
+        var video = Player.Visibility == Visibility.Visible;
+        var onHome = shown == Page.Home && !video;
+        var hero = onHome && Home.HeroUnderTitleBar;
+        TitleBar.RequestedTheme = hero ? ElementTheme.Dark : ElementTheme.Default;
+        TitleHeroShade.Opacity = hero ? 1 : 0;
+        TitleShade.Opacity = onHome && !hero ? 1 : 0;
+        CaptionOverVideo(video || hero);
     }
 
     /// <summary>播放页开着时，按键都先交给它（快捷键不管焦点在哪个按钮上）。</summary>
@@ -211,6 +246,7 @@ public sealed partial class MainWindow : Window
         }
         Home.Visibility = shown == Page.Home ? Visibility.Visible : Visibility.Collapsed;
         NotYet.Visibility = shown == Page.Home ? Visibility.Collapsed : Visibility.Visible;
+        UpdateTitleBar();
     }
 
     private void OnEffect(Effect effect)

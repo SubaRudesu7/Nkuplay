@@ -3554,4 +3554,104 @@ mod tests {
         engine.skip(5.0).unwrap();
         assert_eq!(player.seeks(), [5_000]);
     }
+
+    /// 运行时交给界面的一件事。
+    #[derive(Debug)]
+    enum Heard {
+        State(bool),
+        Playback(PlayPhase),
+        Effect(Effect),
+        Failed(String),
+    }
+
+    /// 把听到的都转进一个通道的 [`runtime::Listener`]。
+    struct Ears(std::sync::mpsc::Sender<Heard>);
+
+    impl runtime::Listener for Ears {
+        fn state(&self, state: &State) {
+            let _ = self.0.send(Heard::State(state.has_video));
+        }
+        fn playback(&self, playback: &Playback) {
+            let _ = self.0.send(Heard::Playback(playback.phase));
+        }
+        fn effect(&self, effect: Effect) {
+            let _ = self.0.send(Heard::Effect(effect));
+        }
+        fn failed(&self, _command: &nkuplay_protocol::Command, error: &CommandError) {
+            let _ = self.0.send(Heard::Failed(error.code.clone()));
+        }
+    }
+
+    /// 等到听见 `wanted` 那样的一件事；两秒都没等到就失败。
+    fn hear(heard: &std::sync::mpsc::Receiver<Heard>, wanted: impl Fn(&Heard) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match heard.recv_timeout(left) {
+                Ok(event) if wanted(&event) => return,
+                Ok(_) => continue,
+                Err(_) => panic!("the runtime did not say what was expected"),
+            }
+        }
+    }
+
+    /// 在运行时里跑一个用假播放器的引擎。
+    fn running() -> (
+        runtime::Runtime,
+        playback::tests::Fake,
+        std::sync::mpsc::Receiver<Heard>,
+    ) {
+        let player = playback::tests::Fake::default();
+        let given = player.clone();
+        let (ears, heard) = std::sync::mpsc::channel();
+        let runtime = runtime::Runtime::start(
+            move || {
+                let mut engine = engine(None, at_once);
+                engine.player = Box::new(given);
+                engine
+            },
+            Ears(ears),
+        );
+        // 启动时先交一次状态；这时播放器的回调已经接上了。
+        hear(&heard, |event| matches!(event, Heard::State(false)));
+        (runtime, player, heard)
+    }
+
+    #[test]
+    fn the_runtime_runs_commands_and_passes_on_what_changed() {
+        use nkuplay_protocol::Command;
+        let (runtime, player, heard) = running();
+        let file = MediaSource::file("C:/videos/a.mkv");
+        runtime.send(Command::OpenFile { file: file.clone() });
+        hear(&heard, |event| matches!(event, Heard::State(true)));
+        assert!(player.take().contains(&Call::Load(file.url)));
+
+        // 播放器在别的线程上报状态：转给引擎，再交给界面。
+        let observer = player.observer.lock().unwrap();
+        (observer.as_ref().unwrap())(playback::tests::playing(30_000, 60_000));
+        drop(observer);
+        hear(&heard, |event| {
+            matches!(event, Heard::Playback(PlayPhase::Playing))
+        });
+        runtime.send(Command::Seek { fraction: 0.5 });
+        runtime.send(Command::Close {});
+        hear(&heard, |event| {
+            matches!(event, Heard::Effect(Effect::Fullscreen(false)))
+        });
+        hear(&heard, |event| matches!(event, Heard::State(false)));
+        assert_eq!(player.seeks(), [30_000]);
+
+        runtime.stop();
+        assert!(player.take().contains(&Call::Shutdown));
+    }
+
+    #[test]
+    fn the_runtime_says_when_a_command_fails() {
+        let (runtime, _player, heard) = running();
+        runtime.send(nkuplay_protocol::Command::SetVolume { volume: f64::NAN });
+        hear(
+            &heard,
+            |event| matches!(event, Heard::Failed(code) if code == "invalid_volume"),
+        );
+    }
 }

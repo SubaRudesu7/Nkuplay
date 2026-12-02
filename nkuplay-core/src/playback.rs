@@ -8,6 +8,9 @@ use nkuplay_protocol::{PlayPhase, Playback};
 /// 播放器收到的状态，交给 [`Player::observe`] 给的回调。
 pub use nkuplay_mpv::Observation;
 
+/// 收播放器状态的回调。
+pub type Observer = Box<dyn Fn(Observation) + Send>;
+
 /// 引擎控制播放器用的几件事。
 pub trait Player: Send {
     fn load(&self, url: &str);
@@ -18,7 +21,7 @@ pub trait Player: Send {
     fn set_volume(&self, volume: f64);
     fn set_muted(&self, muted: bool);
     /// 以后播放器的状态变了就交给 `observer`（在别的线程上调用）。
-    fn observe(&self, observer: Box<dyn Fn(Observation) + Send>);
+    fn observe(&self, observer: Observer);
     /// 应用要退出了：把播放器整个关掉。
     fn shutdown(&self);
 }
@@ -55,7 +58,7 @@ impl Player for Mpv {
         nkuplay_mpv::set_muted(muted);
     }
 
-    fn observe(&self, observer: Box<dyn Fn(Observation) + Send>) {
+    fn observe(&self, observer: Observer) {
         nkuplay_mpv::observe(observer);
     }
 
@@ -105,7 +108,7 @@ pub mod tests {
     #[derive(Clone, Default)]
     pub struct Fake {
         pub calls: Arc<Mutex<Vec<Call>>>,
-        pub observer: Arc<Mutex<Option<Box<dyn Fn(Observation) + Send>>>>,
+        pub observer: Arc<Mutex<Option<Observer>>>,
     }
 
     impl Fake {
@@ -159,7 +162,7 @@ pub mod tests {
             self.push(Call::Muted(muted));
         }
 
-        fn observe(&self, observer: Box<dyn Fn(Observation) + Send>) {
+        fn observe(&self, observer: Observer) {
             *self.observer.lock().unwrap() = Some(observer);
         }
 

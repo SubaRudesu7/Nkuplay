@@ -5,38 +5,239 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:views="using:Nkuplay.Views">
 
-    <ScrollViewer>
-        <StackPanel Padding="64,24,64,48" Spacing="16">
-            <Grid>
-                <TextBlock Text="继续播放" FontSize="22" FontWeight="SemiBold" VerticalAlignment="Center" />
-                <Button HorizontalAlignment="Right" Style="{StaticResource AccentButtonStyle}" Click="OnOpen">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <FontIcon Glyph="&#xE8E5;" FontSize="14" />
-                        <TextBlock Text="打开文件" />
+    <UserControl.Resources>
+        <!-- 继续播放的一张卡片：画面、压在底边的进度、番名和“35% · 第11话”。 -->
+        <DataTemplate x:Key="RecentTemplate" x:DataType="views:RecentCard">
+            <Button Padding="0" Background="Transparent" BorderThickness="0" Click="OnRecent" Tag="{x:Bind Url}"
+                    ToolTipService.ToolTip="{x:Bind Title}">
+                <StackPanel Width="260" Spacing="8">
+                    <Grid Height="146" CornerRadius="6" Background="{ThemeResource AccentFillColorDisabledBrush}">
+                        <FontIcon Glyph="&#xE768;" FontSize="20" Visibility="{x:Bind NoPicture}" />
+                        <Image Source="{x:Bind Picture}" Stretch="UniformToFill" />
+                        <Grid VerticalAlignment="Bottom" Height="4" Background="#59000000">
+                            <Border HorizontalAlignment="Left" Width="{x:Bind BarWidth}" Background="{ThemeResource AccentFillColorDefaultBrush}" />
+                        </Grid>
+                    </Grid>
+                    <StackPanel Spacing="2">
+                        <TextBlock Text="{x:Bind Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="{x:Bind Note}" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" />
                     </StackPanel>
-                </Button>
+                </StackPanel>
+            </Button>
+        </DataTemplate>
+
+        <!-- 一张海报：左上角是播出时间（有的话），下面是作品名。 -->
+        <DataTemplate x:Key="PosterTemplate" x:DataType="views:PosterCard">
+            <Button Padding="0" Background="Transparent" BorderThickness="0" Click="OnPoster" Tag="{x:Bind}"
+                    ToolTipService.ToolTip="{x:Bind Title}">
+                <StackPanel Width="136" Spacing="8">
+                    <Grid Height="192" CornerRadius="7" Background="{ThemeResource ControlStrongFillColorDisabledBrush}">
+                        <Image Source="{x:Bind Picture}" Stretch="UniformToFill" />
+                        <Border Visibility="{x:Bind HasTime}" Margin="6" Padding="6,1" CornerRadius="4" Background="#CC000000"
+                                HorizontalAlignment="Left" VerticalAlignment="Top">
+                            <TextBlock Text="{x:Bind Time}" FontSize="11" Foreground="White" />
+                        </Border>
+                    </Grid>
+                    <TextBlock Text="{x:Bind Title}" FontSize="13" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+            </Button>
+        </DataTemplate>
+
+        <!-- 还在取的时候：灰色的骨架。 -->
+        <DataTemplate x:Key="SkeletonTemplate" x:DataType="views:PosterCard">
+            <StackPanel Width="136" Spacing="8">
+                <Border Height="192" CornerRadius="7" Background="{ThemeResource ControlStrongFillColorDisabledBrush}" />
+                <Border Height="14" Width="96" HorizontalAlignment="Left" CornerRadius="3" Background="{ThemeResource ControlStrongFillColorDisabledBrush}" />
+            </StackPanel>
+        </DataTemplate>
+
+        <Style x:Key="SectionTitle" TargetType="TextBlock" BasedOn="{StaticResource SubtitleTextBlockStyle}">
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style x:Key="SectionNote" TargetType="TextBlock" BasedOn="{StaticResource BodyTextBlockStyle}">
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+        </Style>
+        <Style x:Key="LinkButton" TargetType="HyperlinkButton">
+            <Setter Property="Padding" Value="4,2" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="HorizontalAlignment" Value="Right" />
+        </Style>
+    </UserControl.Resources>
+
+    <ScrollViewer x:Name="Scroller" ViewChanged="OnScrolled">
+        <Grid>
+            <!-- 大图：左半边压暗托住白字，底下化进页面底色。在顶栏下面，所以从窗口最上面开始。 -->
+            <Grid x:Name="Hero" Height="520" VerticalAlignment="Top" Visibility="Collapsed">
+                <Border Background="#FF2B2B2B" />
+                <Image x:Name="HeroPictureA" Stretch="UniformToFill" VerticalAlignment="Center">
+                    <Image.OpacityTransition>
+                        <ScalarTransition Duration="0:0:0.6" />
+                    </Image.OpacityTransition>
+                </Image>
+                <Image x:Name="HeroPictureB" Stretch="UniformToFill" VerticalAlignment="Center" Opacity="0">
+                    <Image.OpacityTransition>
+                        <ScalarTransition Duration="0:0:0.6" />
+                    </Image.OpacityTransition>
+                </Image>
+                <!-- 海报当大图时虚化显示（剧照、离开时的画面清晰显示）。 -->
+                <Border x:Name="HeroBlur" Visibility="Collapsed">
+                    <Border.Background>
+                        <AcrylicBrush TintColor="#000000" TintOpacity="0.1" TintLuminosityOpacity="0.1" FallbackColor="#80000000" />
+                    </Border.Background>
+                </Border>
+                <Border>
+                    <Border.Background>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                            <GradientStop Color="#8C000000" Offset="0" />
+                            <GradientStop Color="#00000000" Offset="0.5" />
+                        </LinearGradientBrush>
+                    </Border.Background>
+                </Border>
+                <Border Height="208" VerticalAlignment="Bottom">
+                    <Border.Background>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                            <GradientStop Color="Transparent" Offset="0" />
+                            <GradientStop x:Name="HeroFadeTo" Color="{ThemeResource SolidBackgroundFillColorBase}" Offset="1" />
+                        </LinearGradientBrush>
+                    </Border.Background>
+                </Border>
+
+                <!-- 大图上的字：正在显示的那部番、看到哪里、“继续”和“详情”；右下是左右翻页。 -->
+                <Grid Height="450" VerticalAlignment="Top" Padding="56,0,56,40" RequestedTheme="Dark">
+                    <StackPanel VerticalAlignment="Bottom" Spacing="8" MaxWidth="520" HorizontalAlignment="Left">
+                        <TextBlock Text="继续播放" Style="{StaticResource CaptionTextBlockStyle}" />
+                        <TextBlock x:Name="HeroTitle" FontSize="44" FontWeight="Bold" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <Border x:Name="HeroKindTag" CornerRadius="4" Padding="8,1" Background="#33FFFFFF" VerticalAlignment="Center">
+                                <TextBlock x:Name="HeroKind" Style="{StaticResource CaptionTextBlockStyle}" />
+                            </Border>
+                            <TextBlock x:Name="HeroWatched" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,2,0,0">
+                            <Button x:Name="HeroPlay" Style="{StaticResource AccentButtonStyle}" Click="OnHeroPlay">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <FontIcon Glyph="&#xF5B0;" FontSize="14" />
+                                    <TextBlock x:Name="HeroPlayText" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="HeroDetails" Content="详情" Click="OnHeroDetails" RequestedTheme="Light" />
+                        </StackPanel>
+                    </StackPanel>
+                    <StackPanel x:Name="HeroPager" Orientation="Horizontal" Spacing="14" HorizontalAlignment="Right" VerticalAlignment="Bottom">
+                        <Button Width="34" Height="34" Padding="0" CornerRadius="17" Click="OnHeroPrevious" RequestedTheme="Light" ToolTipService.ToolTip="上一部">
+                            <FontIcon Glyph="&#xE76B;" FontSize="12" />
+                        </Button>
+                        <StackPanel x:Name="HeroDots" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" />
+                        <Button Width="34" Height="34" Padding="0" CornerRadius="17" Click="OnHeroNext" RequestedTheme="Light" ToolTipService.ToolTip="下一部">
+                            <FontIcon Glyph="&#xE76C;" FontSize="12" />
+                        </Button>
+                    </StackPanel>
+                </Grid>
             </Grid>
 
-            <TextBlock x:Name="Empty" Visibility="Collapsed" Opacity="0.6"
-                       Text="还没有看过的视频：把视频拖进窗口，或者点“打开文件”。" />
-
-            <!-- 继续播放的卡片：画面（离开时的、剧照或海报）、进度、番名和看到哪一集。 -->
-            <GridView x:Name="Recents" SelectionMode="None" IsItemClickEnabled="True" ItemClick="OnRecent">
-                <GridView.ItemTemplate>
-                    <DataTemplate x:DataType="views:RecentCard">
-                        <StackPanel Width="260" Spacing="2" Margin="0,0,8,12">
-                            <Grid Height="146" CornerRadius="6" Background="{ThemeResource ControlFillColorSecondaryBrush}">
-                                <Image Source="{x:Bind Picture}" Stretch="UniformToFill" />
-                                <Border VerticalAlignment="Bottom" Height="3" Background="{ThemeResource ControlStrongFillColorDisabledBrush}">
-                                    <Border HorizontalAlignment="Left" Width="{x:Bind BarWidth}" Background="{ThemeResource AccentFillColorDefaultBrush}" />
-                                </Border>
-                            </Grid>
-                            <TextBlock Text="{x:Bind Title}" FontWeight="SemiBold" Margin="0,8,0,0" TextTrimming="CharacterEllipsis" />
-                            <TextBlock Text="{x:Bind Note}" FontSize="12" Opacity="0.7" TextTrimming="CharacterEllipsis" />
+            <StackPanel x:Name="Sections" Spacing="28" Padding="0,84,0,56">
+                <!-- 继续播放 -->
+                <StackPanel Spacing="12">
+                    <Grid Padding="56,0">
+                        <TextBlock Text="继续播放" Style="{StaticResource SectionTitle}" />
+                        <StackPanel Orientation="Horizontal" Spacing="12" HorizontalAlignment="Right">
+                            <Button Style="{StaticResource AccentButtonStyle}" Click="OnOpen">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <FontIcon Glyph="&#xE8E5;" FontSize="14" />
+                                    <TextBlock Text="打开文件" />
+                                </StackPanel>
+                            </Button>
+                            <HyperlinkButton Content="观看历史 ›" Style="{StaticResource LinkButton}" Click="OnGoHistory" />
                         </StackPanel>
-                    </DataTemplate>
-                </GridView.ItemTemplate>
-            </GridView>
-        </StackPanel>
+                    </Grid>
+                    <TextBlock x:Name="RecentsEmpty" Margin="56,0" Style="{StaticResource SectionNote}"
+                               Text="打开过的视频会出现在这里。把视频拖到窗口上就能播放。" />
+                    <ScrollViewer x:Name="RecentsScroller" HorizontalScrollMode="Auto" HorizontalScrollBarVisibility="Auto"
+                                  VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
+                        <ItemsRepeater x:Name="Recents" Margin="56,0" ItemTemplate="{StaticResource RecentTemplate}">
+                            <ItemsRepeater.Layout>
+                                <StackLayout Orientation="Horizontal" Spacing="16" />
+                            </ItemsRepeater.Layout>
+                        </ItemsRepeater>
+                    </ScrollViewer>
+                </StackPanel>
+
+                <!-- 今天更新：本季新番里今天更新的，按播出时间排。 -->
+                <StackPanel x:Name="TodaySection" Spacing="12">
+                    <Grid Padding="56,0">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <TextBlock Text="今天更新" Style="{StaticResource SectionTitle}" />
+                            <TextBlock x:Name="TodayNote" Style="{StaticResource SectionNote}" />
+                        </StackPanel>
+                        <HyperlinkButton Content="新番时间表 ›" Style="{StaticResource LinkButton}" Click="OnGoSchedule" />
+                    </Grid>
+                    <ScrollViewer HorizontalScrollMode="Auto" HorizontalScrollBarVisibility="Auto"
+                                  VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
+                        <ItemsRepeater x:Name="Today" Margin="56,0" ItemTemplate="{StaticResource PosterTemplate}">
+                            <ItemsRepeater.Layout>
+                                <StackLayout Orientation="Horizontal" Spacing="16" />
+                            </ItemsRepeater.Layout>
+                        </ItemsRepeater>
+                    </ScrollViewer>
+                </StackPanel>
+
+                <!-- 本季新番：按星期筛选。数据来自弹弹play，读缓存；过期或取失败时才出现“刷新”。 -->
+                <StackPanel Spacing="12">
+                    <Grid Padding="56,0">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <TextBlock Text="本季新番" Style="{StaticResource SectionTitle}" />
+                            <TextBlock x:Name="ShinSeason" Style="{StaticResource SectionNote}" />
+                        </StackPanel>
+                        <Button x:Name="ShinRefresh" HorizontalAlignment="Right" Click="OnRefreshShin" Visibility="Collapsed">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xE72C;" FontSize="14" />
+                                <TextBlock Text="刷新" />
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+                    <StackPanel x:Name="ShinDays" Orientation="Horizontal" Spacing="4" Margin="56,0" />
+                    <TextBlock x:Name="ShinMessage" Margin="56,0" Style="{StaticResource SectionNote}" Visibility="Collapsed" TextWrapping="Wrap" />
+                    <ScrollViewer x:Name="ShinScroller" HorizontalScrollMode="Auto" HorizontalScrollBarVisibility="Auto"
+                                  VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
+                        <ItemsRepeater x:Name="Shin" Margin="56,0" ItemTemplate="{StaticResource PosterTemplate}">
+                            <ItemsRepeater.Layout>
+                                <StackLayout Orientation="Horizontal" Spacing="16" />
+                            </ItemsRepeater.Layout>
+                        </ItemsRepeater>
+                    </ScrollViewer>
+                </StackPanel>
+
+                <!-- 媒体库：一排海报，或者一个虚线框提示怎么添加。 -->
+                <StackPanel Spacing="12">
+                    <Grid Padding="56,0">
+                        <TextBlock Text="媒体库" Style="{StaticResource SectionTitle}" />
+                        <HyperlinkButton Content="全部 ›" Style="{StaticResource LinkButton}" Click="OnGoLibrary" />
+                    </Grid>
+                    <ScrollViewer x:Name="LibraryScroller" HorizontalScrollMode="Auto" HorizontalScrollBarVisibility="Auto"
+                                  VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
+                        <ItemsRepeater x:Name="Library" Margin="56,0" ItemTemplate="{StaticResource PosterTemplate}">
+                            <ItemsRepeater.Layout>
+                                <StackLayout Orientation="Horizontal" Spacing="16" />
+                            </ItemsRepeater.Layout>
+                        </ItemsRepeater>
+                    </ScrollViewer>
+                    <Grid x:Name="LibraryEmpty" Margin="56,0" Height="120">
+                        <Rectangle RadiusX="8" RadiusY="8" StrokeThickness="1" StrokeDashArray="3,3"
+                                   Stroke="{ThemeResource TextFillColorTertiaryBrush}" Opacity="0.6" />
+                        <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <TextBlock Text="添加放番剧的文件夹，番剧会带着海报显示在这里" Style="{StaticResource SectionNote}" />
+                            <Button Click="OnAddFolder">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <FontIcon Glyph="&#xE710;" FontSize="14" />
+                                    <TextBlock Text="添加文件夹" />
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+                    </Grid>
+                </StackPanel>
+            </StackPanel>
+        </Grid>
     </ScrollViewer>
 </UserControl>

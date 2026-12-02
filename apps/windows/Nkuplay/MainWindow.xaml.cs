@@ -66,6 +66,7 @@ public sealed partial class MainWindow : Window
         engine.CommandFailed += (command, error) => Debug.WriteLine($"Nkuplay: {command}: {error.Code} {error.Message}");
         Home.Attach(engine, this);
         Home.HeroUnderTitleBarChanged += _ => UpdateTitleBar();
+        LibraryPage.Attach(engine, this);
         Player.Attach(engine, this);
         Closed += (_, _) =>
         {
@@ -130,6 +131,7 @@ public sealed partial class MainWindow : Window
         }
         UpdateNav(state);
         Home.Update(state);
+        LibraryPage.Update(state);
         Player.Update(state);
         Root.RequestedTheme = state.Appearance switch
         {
@@ -245,7 +247,8 @@ public sealed partial class MainWindow : Window
             pill.IsChecked = (Page)pill.Tag == shown;
         }
         Home.Visibility = shown == Page.Home ? Visibility.Visible : Visibility.Collapsed;
-        NotYet.Visibility = shown == Page.Home ? Visibility.Collapsed : Visibility.Visible;
+        LibraryPage.Visibility = shown == Page.Library ? Visibility.Visible : Visibility.Collapsed;
+        NotYet.Visibility = shown is Page.Home or Page.Library ? Visibility.Collapsed : Visibility.Visible;
         UpdateTitleBar();
     }
 

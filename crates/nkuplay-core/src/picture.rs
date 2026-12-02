@@ -54,7 +54,7 @@ mod tests {
     /// 草稿里的几张真实画面；别的机器上没有这些文件，跳过。
     #[test]
     fn real_shots_are_told_apart() {
-        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../design/home/shots");
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../design/home/shots");
         for (name, black) in [
             ("672a4ec1140f0ec0-1795185222.jpg", true),
             ("95ef55bb88638111-1795185246.jpg", true),

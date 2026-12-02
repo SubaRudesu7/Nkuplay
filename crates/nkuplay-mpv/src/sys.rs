@@ -108,7 +108,7 @@ fn candidates() -> Vec<PathBuf> {
     }
     paths.push(
         Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../third_party/libmpv")
+            .join("../../third_party/libmpv")
             .join(LIBRARY),
     );
     paths

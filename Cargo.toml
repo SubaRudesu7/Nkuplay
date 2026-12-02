@@ -1,14 +1,7 @@
 [workspace]
 resolver = "3"
-members = [
-    "nkuplay-protocol",
-    "nkuplay-core",
-    "nkuplay-mpv",
-    "nkuplay-dandanplay",
-    "nkuplay-danmaku",
-    "nkuplay-ffi",
-    "nkuplay-bindgen",
-]
+# Rust 的几个包都在 crates/ 里；各平台的原生界面在 apps/ 里，不归 cargo 管。
+members = ["crates/*"]
 
 [workspace.package]
 version = "0.1.0"
@@ -16,10 +9,10 @@ edition = "2024"
 rust-version = "1.99"
 
 [workspace.dependencies]
-nkuplay-protocol = { path = "nkuplay-protocol" }
-nkuplay-core = { path = "nkuplay-core" }
-nkuplay-mpv = { path = "nkuplay-mpv" }
-nkuplay-dandanplay = { path = "nkuplay-dandanplay" }
-nkuplay-danmaku = { path = "nkuplay-danmaku" }
+nkuplay-protocol = { path = "crates/nkuplay-protocol" }
+nkuplay-core = { path = "crates/nkuplay-core" }
+nkuplay-mpv = { path = "crates/nkuplay-mpv" }
+nkuplay-dandanplay = { path = "crates/nkuplay-dandanplay" }
+nkuplay-danmaku = { path = "crates/nkuplay-danmaku" }
 # 版本跟着 uniffi-bindgen-cs 支持的走（v0.12.0+v0.32.0），要升就两边一起升。
 uniffi = "=0.32.0"

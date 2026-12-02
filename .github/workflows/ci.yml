@@ -65,7 +65,7 @@ jobs:
           python-version: "3.13"
 
       - name: Python 冒烟测试
-        run: python -I -X utf8 nkuplay-ffi/tests/smoke.py target/bindings/python
+        run: python -I -X utf8 crates/nkuplay-ffi/tests/smoke.py target/bindings/python
 
       - uses: actions/setup-dotnet@v4
         with:

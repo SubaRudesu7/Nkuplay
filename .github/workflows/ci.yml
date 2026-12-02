@@ -1,0 +1,75 @@
+# 每次推送都检查 Rust 这部分：格式、clippy、测试，再生成各平台的绑定、用 Python 绑定跑一遍冒烟测试。
+# 测试不需要 libmpv，也不需要弹弹play、TMDB 的凭证（凭证只在发版时由 secret 注入）。
+# Android、iOS 的交叉编译检查和 Windows 界面的构建以后再加。
+
+name: CI
+
+on:
+  push:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # 和 Cargo.toml 里的 uniffi（=0.32.0）对上，要升就一起升。
+  UNIFFI_BINDGEN_CS: v0.12.0+v0.32.0
+
+jobs:
+  rust:
+    name: Rust（Windows）
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      # 版本和组件按 rust-toolchain.toml 装。
+      - name: 装 Rust 工具链
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: 格式
+        run: cargo fmt --all --check
+
+      - name: clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: 测试
+        run: cargo test --workspace
+
+      # C# 绑定的生成器另装，按版本缓存，不用每次都编。
+      - name: 取缓存的 uniffi-bindgen-cs
+        id: bindgen-cs
+        uses: actions/cache@v4
+        with:
+          path: ~/uniffi-bindgen-cs
+          key: uniffi-bindgen-cs-${{ env.UNIFFI_BINDGEN_CS }}
+
+      - name: 装 uniffi-bindgen-cs
+        if: steps.bindgen-cs.outputs.cache-hit != 'true'
+        run: cargo install uniffi-bindgen-cs --git https://github.com/NordSecurity/uniffi-bindgen-cs --tag "$env:UNIFFI_BINDGEN_CS" --root "$HOME\uniffi-bindgen-cs" --locked
+
+      - name: 生成绑定
+        run: |
+          $env:PATH = "$HOME\uniffi-bindgen-cs\bin;$env:PATH"
+          ./scripts/bindings.ps1
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Python 冒烟测试
+        run: python -I -X utf8 nkuplay-ffi/tests/smoke.py target/bindings/python
+
+      # 写界面时可以直接下载这一份，不用在本机生成。
+      - name: 上传绑定
+        uses: actions/upload-artifact@v4
+        with:
+          name: bindings
+          path: |
+            target/bindings/kotlin
+            target/bindings/swift
+            target/bindings/csharp

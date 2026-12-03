@@ -15,6 +15,14 @@ using Page = uniffi.nkuplay_protocol.Page;
 
 namespace Nkuplay;
 
+/// <summary>从标题栏右边打开、盖满窗口的那一页。</summary>
+internal enum TopPanel
+{
+    None,
+    Account,
+    Settings,
+}
+
 public sealed partial class MainWindow : Window
 {
     /// <summary>文件选择器和拖进来的文件认这些扩展名为视频（和 core 的 VIDEO_EXTENSIONS 一致即可）。</summary>
@@ -28,6 +36,9 @@ public sealed partial class MainWindow : Window
     private List<Page> navPages = [];
     /// <summary>现在拖动窗口用的区域。</summary>
     private UIElement? titleDrag;
+    /// <summary>打开着的设置页或账号页。</summary>
+    private TopPanel panel = TopPanel.None;
+    private State? state;
 
     public MainWindow()
     {
@@ -72,6 +83,8 @@ public sealed partial class MainWindow : Window
         Home.HeroUnderTitleBarChanged += _ => UpdateTitleBar();
         LibraryPage.Attach(engine, this);
         Details.Attach(engine);
+        Settings.Attach(engine);
+        Settings.CloseRequested += () => ShowPanel(TopPanel.None);
         Player.Attach(engine, this);
         Closed += (_, _) =>
         {
@@ -129,6 +142,7 @@ public sealed partial class MainWindow : Window
 
     private void OnState(State state)
     {
+        this.state = state;
         if (!started)
         {
             started = true;
@@ -138,6 +152,7 @@ public sealed partial class MainWindow : Window
         Home.Update(state);
         LibraryPage.Update(state);
         Details.Update(state);
+        Settings.Update(state);
         Details.Visibility = state.DetailOpen ? Visibility.Visible : Visibility.Collapsed;
         Player.Update(state);
         Root.RequestedTheme = state.Appearance switch
@@ -146,18 +161,46 @@ public sealed partial class MainWindow : Window
             Appearance.Dark => ElementTheme.Dark,
             _ => ElementTheme.Default,
         };
-        var video = state.HasVideo;
-        Player.Visibility = video ? Visibility.Visible : Visibility.Collapsed;
-        // 播放页、详情页盖住了标题栏：拖动窗口用它们顶上那一行的空处。
-        var drag = video ? Player.DragRegion : state.DetailOpen ? Details.DragRegion : TitleDrag;
+        Player.Visibility = state.HasVideo ? Visibility.Visible : Visibility.Collapsed;
+        UpdateDrag();
+        UpdateTitleBar();
+        ShowPage();
+    }
+
+    /// <summary>播放页、详情页、设置页、账号页盖住了标题栏：拖动窗口用它们顶上那一行的空处。</summary>
+    private void UpdateDrag()
+    {
+        UIElement drag = state?.HasVideo == true ? Player.DragRegion
+            : state?.DetailOpen == true ? Details.DragRegion
+            : panel == TopPanel.Settings ? Settings.DragRegion
+            : panel == TopPanel.Account ? AccountDrag
+            : TitleDrag;
         if (drag != titleDrag)
         {
             titleDrag = drag;
             SetTitleBar(drag);
         }
-        UpdateTitleBar();
-        ShowPage();
     }
+
+    /// <summary>打开设置页、账号页，或关掉（<see cref="TopPanel.None"/>）。</summary>
+    private void ShowPanel(TopPanel which)
+    {
+        if (which == TopPanel.Settings && panel != TopPanel.Settings)
+        {
+            Settings.Reset();
+        }
+        panel = which;
+        Settings.Visibility = panel == TopPanel.Settings ? Visibility.Visible : Visibility.Collapsed;
+        AccountPage.Visibility = panel == TopPanel.Account ? Visibility.Visible : Visibility.Collapsed;
+        UpdateDrag();
+        UpdateTitleBar();
+    }
+
+    private void OnAccount(object sender, RoutedEventArgs e) => ShowPanel(TopPanel.Account);
+
+    private void OnSettings(object sender, RoutedEventArgs e) => ShowPanel(TopPanel.Settings);
+
+    private void OnClosePanel(object sender, RoutedEventArgs e) => ShowPanel(TopPanel.None);
 
     /// <summary>
     /// 标题栏的样子：在播放页上（窗口按钮用白色）、压在首页大图上（白字，垫一层暗色），
@@ -166,7 +209,7 @@ public sealed partial class MainWindow : Window
     private void UpdateTitleBar()
     {
         var video = Player.Visibility == Visibility.Visible;
-        var onHome = shown == Page.Home && !video && Details.Visibility != Visibility.Visible;
+        var onHome = shown == Page.Home && !video && Details.Visibility != Visibility.Visible && panel == TopPanel.None;
         var hero = onHome && Home.HeroUnderTitleBar;
         TitleBar.RequestedTheme = hero ? ElementTheme.Dark : ElementTheme.Default;
         TitleHeroShade.Opacity = hero ? 1 : 0;
@@ -186,6 +229,15 @@ public sealed partial class MainWindow : Window
         {
             // 详情页上 Esc 是返回；播放时 Esc 留给播放页（退出全屏）。
             engine.Send(new Command.CloseDetails());
+            e.Handled = true;
+        }
+        else if (panel == TopPanel.Settings)
+        {
+            Settings.HandleKeyDown(e);
+        }
+        else if (panel == TopPanel.Account && e.Key == Windows.System.VirtualKey.Escape)
+        {
+            ShowPanel(TopPanel.None);
             e.Handled = true;
         }
     }

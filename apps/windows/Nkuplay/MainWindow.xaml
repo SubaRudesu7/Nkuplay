@@ -68,10 +68,47 @@
                        VerticalAlignment="Center" Margin="30,0,24,0" />
             <StackPanel x:Name="Nav" Grid.Column="1" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center" />
             <Border x:Name="TitleDrag" Grid.Column="2" Background="Transparent" />
-            <Button Grid.Column="3" x:Name="SettingsButton" Width="32" Height="32" Padding="0" CornerRadius="16"
-                    VerticalAlignment="Center" Margin="0,0,16,0" ToolTipService.ToolTip="设置" IsEnabled="False">
-                <FontIcon Glyph="&#xE713;" FontSize="16" />
-            </Button>
+            <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center" Margin="0,0,16,0">
+                <!-- 登录还没做：点开是账号页的占位。 -->
+                <Button x:Name="AccountButton" AutomationProperties.Name="登录" Height="32" Padding="12,0" CornerRadius="16" Click="OnAccount">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon Glyph="&#xE77B;" FontSize="14" />
+                        <TextBlock Text="登录" FontSize="13" />
+                    </StackPanel>
+                </Button>
+                <Button x:Name="SettingsButton" Width="32" Height="32" Padding="0" CornerRadius="16"
+                        ToolTipService.ToolTip="设置" AutomationProperties.Name="设置" Click="OnSettings">
+                    <FontIcon Glyph="&#xE713;" FontSize="16" />
+                </Button>
+            </StackPanel>
+        </Grid>
+
+        <!-- 设置页和账号页：从标题栏右边打开，盖满整个窗口（连标题栏一起）。 -->
+        <views:SettingsView x:Name="Settings" Grid.Row="0" Grid.RowSpan="2" Visibility="Collapsed" />
+        <Grid x:Name="AccountPage" Grid.Row="0" Grid.RowSpan="2" Visibility="Collapsed"
+              Background="{ThemeResource SolidBackgroundFillColorBaseBrush}">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="48" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="138" />
+                </Grid.ColumnDefinitions>
+                <Button Width="36" Height="36" Padding="0" CornerRadius="18" Margin="26,0,0,0" VerticalAlignment="Center"
+                        Click="OnClosePanel" ToolTipService.ToolTip="返回">
+                    <FontIcon Glyph="&#xE72B;" FontSize="14" />
+                </Button>
+                <TextBlock Grid.Column="1" Text="账号" FontSize="15" FontWeight="SemiBold" Margin="14,0,0,0" VerticalAlignment="Center" />
+                <Border x:Name="AccountDrag" Grid.Column="2" Background="Transparent" />
+            </Grid>
+            <StackPanel Grid.Row="1" Padding="56,16,56,48" Spacing="12">
+                <TextBlock Text="账号" FontSize="28" FontWeight="Bold" />
+                <TextBlock Text="这一页还没做。" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            </StackPanel>
         </Grid>
 
         <!-- 番剧详情：盖满整个窗口（连标题栏一起）；播放时还挂在播放页下面。 -->

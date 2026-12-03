@@ -20,6 +20,11 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <RepoRoot>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..\..\'))</RepoRoot>
     <Bindings>$(RepoRoot)target\bindings\csharp\</Bindings>
+    <!-- exe 放到 target\windows\<配置>\（Debug 或 Release），和 Rust 的构建结果在一起；
+         不再套平台、框架、运行时几层文件夹。 -->
+    <OutputPath>$(RepoRoot)target\windows\$(Configuration)\</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
   </PropertyGroup>
 
   <ItemGroup>

@@ -7,17 +7,36 @@
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
+                <!-- 选中的胶囊（顶栏的页面、本季新番的星期、设置页的分类）是浅色块，不是强调色，和以前的设计一样。
+                     应用里的开关按钮都是这种胶囊，所以直接改全局的。深浅各一份，都是白块黑字
+                     （深色用在压在首页大图上的顶栏、深色主题）。
+                     要放在单独一个合并字典里、排在系统的后面才盖得住系统的（直接写在根上的主题字典不起作用）；
+                     颜色直接写值，浅色的值就是系统的 ControlFillColorDefault 等几个。 -->
+                <ResourceDictionary>
+                    <ResourceDictionary.ThemeDictionaries>
+                        <ResourceDictionary x:Key="Light">
+                            <SolidColorBrush x:Key="ToggleButtonBackgroundChecked" Color="#B3FFFFFF" />
+                            <SolidColorBrush x:Key="ToggleButtonBackgroundCheckedPointerOver" Color="#80F9F9F9" />
+                            <SolidColorBrush x:Key="ToggleButtonBackgroundCheckedPressed" Color="#4DF9F9F9" />
+                            <SolidColorBrush x:Key="ToggleButtonForegroundChecked" Color="#E4000000" />
+                            <SolidColorBrush x:Key="ToggleButtonForegroundCheckedPointerOver" Color="#E4000000" />
+                            <SolidColorBrush x:Key="ToggleButtonForegroundCheckedPressed" Color="#9E000000" />
+                            <SolidColorBrush x:Key="ToggleButtonBorderBrushChecked" Color="#0F000000" />
+                        </ResourceDictionary>
+                        <!-- 深色主题的键是 Default。 -->
+                        <ResourceDictionary x:Key="Default">
+                            <SolidColorBrush x:Key="ToggleButtonBackgroundChecked" Color="#FFFFFFFF" />
+                            <SolidColorBrush x:Key="ToggleButtonBackgroundCheckedPointerOver" Color="#E6FFFFFF" />
+                            <SolidColorBrush x:Key="ToggleButtonBackgroundCheckedPressed" Color="#C5FFFFFF" />
+                            <SolidColorBrush x:Key="ToggleButtonForegroundChecked" Color="#E4000000" />
+                            <SolidColorBrush x:Key="ToggleButtonForegroundCheckedPointerOver" Color="#E4000000" />
+                            <SolidColorBrush x:Key="ToggleButtonForegroundCheckedPressed" Color="#9E000000" />
+                            <SolidColorBrush x:Key="ToggleButtonBorderBrushChecked" Color="#12FFFFFF" />
+                        </ResourceDictionary>
+                    </ResourceDictionary.ThemeDictionaries>
+                </ResourceDictionary>
             </ResourceDictionary.MergedDictionaries>
 
-            <!-- 选中的胶囊（顶栏的页面、本季新番的星期）是浅色的，不是强调色，和以前的设计一样。
-                 应用里的开关按钮都是这种胶囊，所以直接改全局的。 -->
-            <StaticResource x:Key="ToggleButtonBackgroundChecked" ResourceKey="ControlFillColorDefaultBrush" />
-            <StaticResource x:Key="ToggleButtonBackgroundCheckedPointerOver" ResourceKey="ControlFillColorSecondaryBrush" />
-            <StaticResource x:Key="ToggleButtonBackgroundCheckedPressed" ResourceKey="ControlFillColorTertiaryBrush" />
-            <StaticResource x:Key="ToggleButtonForegroundChecked" ResourceKey="TextFillColorPrimaryBrush" />
-            <StaticResource x:Key="ToggleButtonForegroundCheckedPointerOver" ResourceKey="TextFillColorPrimaryBrush" />
-            <StaticResource x:Key="ToggleButtonForegroundCheckedPressed" ResourceKey="TextFillColorSecondaryBrush" />
-            <StaticResource x:Key="ToggleButtonBorderBrushChecked" ResourceKey="ControlStrokeColorDefaultBrush" />
 
             <!-- 顶栏的页面胶囊：选中时白底，没选中时透明。 -->
             <Style x:Key="NavPill" TargetType="ToggleButton" BasedOn="{StaticResource DefaultToggleButtonStyle}">
@@ -27,6 +46,147 @@
                 <Setter Property="BorderThickness" Value="0" />
                 <Setter Property="Background" Value="Transparent" />
                 <Setter Property="FontSize" Value="14" />
+            </Style>
+
+            <!-- 设置页、播放页面板里的“几选一”：灰色的胶囊槽里，选中的一格是浅色块（和顶栏的页面胶囊一样）。 -->
+            <Style x:Key="Segment" TargetType="ToggleButton" BasedOn="{StaticResource NavPill}">
+                <Setter Property="CornerRadius" Value="13" />
+                <Setter Property="MinHeight" Value="26" />
+                <Setter Property="Padding" Value="14,3" />
+                <Setter Property="FontSize" Value="13" />
+            </Style>
+
+            <!-- 设置页左边的分类：整行宽的胶囊，选中时浅色块。 -->
+            <Style x:Key="SideTab" TargetType="ToggleButton" BasedOn="{StaticResource NavPill}">
+                <Setter Property="CornerRadius" Value="18" />
+                <Setter Property="MinHeight" Value="36" />
+                <Setter Property="Padding" Value="16,0" />
+                <Setter Property="HorizontalAlignment" Value="Stretch" />
+                <Setter Property="HorizontalContentAlignment" Value="Left" />
+            </Style>
+
+            <!-- 小胶囊（弹幕类型、画面比例这些）：开着的是深色块白字，关着的是淡灰块。
+                 自己写模板，悬停、按下时也保持这两种颜色，深浅主题各自对。 -->
+            <Style x:Key="Chip" TargetType="ToggleButton">
+                <Setter Property="Background" Value="{ThemeResource ControlAltFillColorQuarternaryBrush}" />
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorPrimaryBrush}" />
+                <Setter Property="Padding" Value="12,4" />
+                <Setter Property="MinHeight" Value="28" />
+                <Setter Property="FontSize" Value="13" />
+                <Setter Property="AllowFocusOnInteraction" Value="False" />
+                <Setter Property="IsTabStop" Value="False" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ToggleButton">
+                            <Grid x:Name="Root" CornerRadius="14" Background="{TemplateBinding Background}"
+                                  Padding="{TemplateBinding Padding}" MinHeight="{TemplateBinding MinHeight}">
+                                <ContentPresenter x:Name="Content" Content="{TemplateBinding Content}"
+                                                  Foreground="{TemplateBinding Foreground}"
+                                                  HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="Root.Opacity" Value="0.8" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="Root.Opacity" Value="0.7" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Disabled">
+                                            <VisualState.Setters>
+                                                <Setter Target="Root.Opacity" Value="0.4" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Checked">
+                                            <VisualState.Setters>
+                                                <Setter Target="Root.Background" Value="{ThemeResource TextFillColorPrimaryBrush}" />
+                                                <Setter Target="Content.Foreground" Value="{ThemeResource SolidBackgroundFillColorBaseBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="CheckedPointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="Root.Background" Value="{ThemeResource TextFillColorPrimaryBrush}" />
+                                                <Setter Target="Content.Foreground" Value="{ThemeResource SolidBackgroundFillColorBaseBrush}" />
+                                                <Setter Target="Root.Opacity" Value="0.85" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="CheckedPressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="Root.Background" Value="{ThemeResource TextFillColorPrimaryBrush}" />
+                                                <Setter Target="Content.Foreground" Value="{ThemeResource SolidBackgroundFillColorBaseBrush}" />
+                                                <Setter Target="Root.Opacity" Value="0.7" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="CheckedDisabled">
+                                            <VisualState.Setters>
+                                                <Setter Target="Root.Background" Value="{ThemeResource TextFillColorPrimaryBrush}" />
+                                                <Setter Target="Content.Foreground" Value="{ThemeResource SolidBackgroundFillColorBaseBrush}" />
+                                                <Setter Target="Root.Opacity" Value="0.4" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                            </Grid>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <!-- 下面几个给代码里搭的设置页、播放页面板用：颜色写在样式里，深浅主题才跟着元素自己的主题走
+                 （直接从应用的资源里取画刷，只认系统的深浅）。 -->
+            <Style x:Key="Card" TargetType="Border">
+                <Setter Property="Background" Value="{ThemeResource CardBackgroundFillColorDefaultBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource CardStrokeColorDefaultBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="8" />
+            </Style>
+            <Style x:Key="RowDivider" TargetType="Border">
+                <Setter Property="Height" Value="1" />
+                <Setter Property="Background" Value="{ThemeResource DividerStrokeColorDefaultBrush}" />
+            </Style>
+            <Style x:Key="SegmentTrack" TargetType="Border">
+                <Setter Property="Padding" Value="3" />
+                <Setter Property="CornerRadius" Value="16" />
+                <Setter Property="Background" Value="{ThemeResource ControlAltFillColorQuarternaryBrush}" />
+                <Setter Property="HorizontalAlignment" Value="Right" />
+            </Style>
+            <Style x:Key="KeyCap" TargetType="Border">
+                <Setter Property="Background" Value="{ThemeResource ControlAltFillColorSecondaryBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource ControlStrokeColorDefaultBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="4" />
+                <Setter Property="Padding" Value="7,2" />
+                <Setter Property="MinWidth" Value="28" />
+            </Style>
+            <Style x:Key="Ground" TargetType="Border">
+                <Setter Property="Background" Value="{ThemeResource SolidBackgroundFillColorBaseBrush}" />
+            </Style>
+            <Style x:Key="SecondaryText" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="13" />
+                <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+            </Style>
+            <Style x:Key="AccentText" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="12" />
+                <Setter Property="Foreground" Value="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+            </Style>
+            <Style x:Key="SelectedRow" TargetType="Border">
+                <Setter Property="Background" Value="{ThemeResource SubtleFillColorSecondaryBrush}" />
+                <Setter Property="CornerRadius" Value="6" />
+            </Style>
+
+            <!-- 设置页、播放页面板里一整行点下去的按钮（关于页的链接、“弹幕列表 ›”）：没有底色和圆角。 -->
+            <Style x:Key="RowButton" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="CornerRadius" Value="0" />
+                <Setter Property="Padding" Value="0" />
+                <Setter Property="HorizontalAlignment" Value="Stretch" />
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                <Setter Property="VerticalContentAlignment" Value="Stretch" />
             </Style>
 
             <!-- 播放页上下栏的图标按钮：没有底色，指针停上去时淡淡亮一点。 -->

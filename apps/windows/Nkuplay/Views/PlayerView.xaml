@@ -3,6 +3,7 @@
     x:Class="Nkuplay.Views.PlayerView"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:views="using:Nkuplay.Views"
     IsTabStop="True">
 
     <Grid x:Name="Root" Background="Black" PointerMoved="OnPointerMoved">
@@ -29,7 +30,6 @@
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
-                <ColumnDefinition x:Name="CaptionInset" Width="138" />
             </Grid.ColumnDefinitions>
             <Button x:Name="Back" Grid.Column="0" Style="{StaticResource BarButton}" Margin="20,0,12,0"
                     VerticalAlignment="Center" Click="OnBack" ToolTipService.ToolTip="返回">
@@ -42,7 +42,7 @@
             <Border x:Name="DragArea" Grid.Column="2" Background="Transparent" />
         </Grid>
 
-        <!-- 底栏：进度条；左边上一话、播放、下一话、时间，右边弹幕开关、倍速、音量、全屏。 -->
+        <!-- 底栏：进度条；左边上一话、播放、下一话、时间，右边弹幕开关、倍速、面板、音量、全屏。 -->
         <Grid x:Name="BottomBar" VerticalAlignment="Bottom" Padding="24,10,24,10" RowSpacing="2" RequestedTheme="Dark"
               PointerEntered="OnBarEntered" PointerExited="OnBarExited">
             <Grid.OpacityTransition>
@@ -84,6 +84,8 @@
                             <MenuFlyout x:Name="SpeedMenu" Placement="Top" Opening="OnFlyoutOpening" Closed="OnFlyoutClosed" />
                         </DropDownButton.Flyout>
                     </DropDownButton>
+                    <Button x:Name="PanelButton" Style="{StaticResource BarButton}" Click="OnPanelButton"
+                            ToolTipService.ToolTip="设置" AutomationProperties.Name="播放设置" />
                     <Button x:Name="Volume" Style="{StaticResource BarButton}" ToolTipService.ToolTip="音量">
                         <Button.Flyout>
                             <Flyout x:Name="VolumeFlyout" Placement="Top" Opening="OnFlyoutOpening" Closed="OnFlyoutClosed">
@@ -126,6 +128,10 @@
             </StackPanel>
         </Border>
 
+        <!-- 右下角的面板：弹幕、字幕、画面、播放、选集、信息。 -->
+        <views:PlayerPanel x:Name="PanelView" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,24,112"
+                           Visibility="Collapsed" PointerEntered="OnBarEntered" PointerExited="OnBarExited" />
+
         <!-- 按住长按快进时，画面中间偏上提示一下。 -->
         <Border x:Name="FastToast" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,72,0,0"
                 Visibility="Collapsed" Padding="14,8" CornerRadius="16" Background="#99000000" RequestedTheme="Dark">
@@ -134,5 +140,8 @@
                 <TextBlock x:Name="FastText" />
             </StackPanel>
         </Border>
+
+        <!-- 手动匹配：盖在最上面。 -->
+        <views:MatchDialog x:Name="Match" Visibility="Collapsed" />
     </Grid>
 </UserControl>

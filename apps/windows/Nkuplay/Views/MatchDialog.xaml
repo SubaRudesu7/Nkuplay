@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="utf-8"?>
+<UserControl
+    x:Class="Nkuplay.Views.MatchDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- 手动匹配：盖在播放页上，后面压暗。左边搜到的作品，右边选中作品的剧集；
+         勾上时文件夹里的其他集也按这部番。颜色跟随系统。 -->
+    <Grid Background="#66000000" Tapped="OnBackdropTapped">
+        <Border Width="760" Height="560" CornerRadius="8" BorderThickness="1" Tapped="OnCardTapped"
+                Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
+                BorderBrush="{ThemeResource SurfaceStrokeColorFlyoutBrush}">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="56" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="60" />
+                </Grid.RowDefinitions>
+
+                <Grid Padding="20,0,12,0" ColumnSpacing="10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="这是哪一集" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    <TextBlock x:Name="FileName" Grid.Column="1" Style="{StaticResource SecondaryText}" VerticalAlignment="Center"
+                               TextTrimming="CharacterEllipsis" />
+                    <Button Grid.Column="2" Style="{StaticResource RowButton}" Width="32" Height="32" CornerRadius="6"
+                            Click="OnClose" ToolTipService.ToolTip="关闭" AutomationProperties.Name="关闭手动匹配">
+                        <FontIcon Glyph="&#xE711;" FontSize="12" />
+                    </Button>
+                </Grid>
+
+                <TextBox x:Name="Query" Grid.Row="1" Margin="20,6,20,10" PlaceholderText="搜索作品，回车搜" KeyDown="OnQueryKey" />
+                <Border Grid.Row="2" Style="{StaticResource RowDivider}" />
+
+                <Grid Grid.Row="3">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="340" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <ScrollViewer>
+                        <StackPanel Padding="12,8,12,8" Spacing="2">
+                            <ProgressBar x:Name="Busy" IsIndeterminate="True" Visibility="Collapsed" Margin="6,4,6,4" />
+                            <TextBlock x:Name="NoneFound" Text="没有搜到。换个名字试试。" Style="{StaticResource SecondaryText}"
+                                       Margin="6,8,6,8" Visibility="Collapsed" />
+                            <StackPanel x:Name="Animes" Spacing="2" />
+                        </StackPanel>
+                    </ScrollViewer>
+                    <Border Grid.Column="1" Width="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                    <ScrollViewer Grid.Column="2">
+                        <StackPanel x:Name="Episodes" Padding="12,8,12,8" Spacing="2" />
+                    </ScrollViewer>
+                </Grid>
+
+                <Border Grid.Row="4" Style="{StaticResource RowDivider}" />
+                <Grid Grid.Row="5" Padding="20,0,20,0" ColumnSpacing="10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <ToggleSwitch x:Name="Folder" OnContent="" OffContent="" MinWidth="0" Width="44" VerticalAlignment="Center"
+                                  Toggled="OnFolderToggled" />
+                    <TextBlock Grid.Column="1" Text="这个文件夹里的其他集也按这部番" VerticalAlignment="Center" />
+                    <Button Grid.Column="3" Content="不加载弹幕" Click="OnSkip" />
+                    <Button x:Name="Confirm" Grid.Column="4" Content="确定" Style="{StaticResource AccentButtonStyle}" Click="OnConfirm" />
+                </Grid>
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>

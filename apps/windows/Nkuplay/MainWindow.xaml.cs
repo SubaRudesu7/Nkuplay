@@ -15,6 +15,14 @@ using Page = uniffi.nkuplay_protocol.Page;
 
 namespace Nkuplay;
 
+/// <summary>从标题栏右边打开、盖满窗口的那一页。</summary>
+internal enum TopPanel
+{
+    None,
+    Account,
+    Settings,
+}
+
 public sealed partial class MainWindow : Window
 {
     /// <summary>文件选择器和拖进来的文件认这些扩展名为视频（和 core 的 VIDEO_EXTENSIONS 一致即可）。</summary>
@@ -28,6 +36,9 @@ public sealed partial class MainWindow : Window
     private List<Page> navPages = [];
     /// <summary>现在拖动窗口用的区域。</summary>
     private UIElement? titleDrag;
+    /// <summary>打开着的设置页或账号页。</summary>
+    private TopPanel panel = TopPanel.None;
+    private State? state;
 
     public MainWindow()
     {
@@ -48,6 +59,8 @@ public sealed partial class MainWindow : Window
             {
                 Player.FullscreenChanged(IsFullscreen);
             }
+            // 全屏进出、标题栏收起展开以后窗口按钮的宽度会变，重新量一次。
+            DispatcherQueue.TryEnqueue(FitCaptionInset);
         };
         Root.Loaded += (_, _) => FitCaptionInset();
         Root.SizeChanged += (_, _) => FitCaptionInset();
@@ -70,8 +83,9 @@ public sealed partial class MainWindow : Window
         Home.HeroUnderTitleBarChanged += _ => UpdateTitleBar();
         LibraryPage.Attach(engine, this);
         Details.Attach(engine);
+        Settings.Attach(engine);
+        Settings.CloseRequested += () => ShowPanel(TopPanel.None);
         Player.Attach(engine, this);
-        Player.BarsShownChanged += _ => UpdateCaption();
         Closed += (_, _) =>
         {
             Player.Release();
@@ -104,6 +118,18 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    /// <summary>选一个文件（字幕、弹幕文件）；没选时为空。</summary>
+    internal async Task<string?> PickFileAsync(string[] types)
+    {
+        var picker = new FileOpenPicker();
+        foreach (var type in types)
+        {
+            picker.FileTypeFilter.Add(type);
+        }
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+        return (await picker.PickSingleFileAsync())?.Path;
+    }
+
     internal void Open(string path) =>
         engine.Send(new Command.OpenFile(NkuplayFfiMethods.FileSource(path)));
 
@@ -128,6 +154,7 @@ public sealed partial class MainWindow : Window
 
     private void OnState(State state)
     {
+        this.state = state;
         if (!started)
         {
             started = true;
@@ -137,6 +164,7 @@ public sealed partial class MainWindow : Window
         Home.Update(state);
         LibraryPage.Update(state);
         Details.Update(state);
+        Settings.Update(state);
         Details.Visibility = state.DetailOpen ? Visibility.Visible : Visibility.Collapsed;
         Player.Update(state);
         Root.RequestedTheme = state.Appearance switch
@@ -145,18 +173,46 @@ public sealed partial class MainWindow : Window
             Appearance.Dark => ElementTheme.Dark,
             _ => ElementTheme.Default,
         };
-        var video = state.HasVideo;
-        Player.Visibility = video ? Visibility.Visible : Visibility.Collapsed;
-        // 播放页、详情页盖住了标题栏：拖动窗口用它们顶上那一行的空处。
-        var drag = video ? Player.DragRegion : state.DetailOpen ? Details.DragRegion : TitleDrag;
+        Player.Visibility = state.HasVideo ? Visibility.Visible : Visibility.Collapsed;
+        UpdateDrag();
+        UpdateTitleBar();
+        ShowPage();
+    }
+
+    /// <summary>播放页、详情页、设置页、账号页盖住了标题栏：拖动窗口用它们顶上那一行的空处。</summary>
+    private void UpdateDrag()
+    {
+        UIElement drag = state?.HasVideo == true ? Player.DragRegion
+            : state?.DetailOpen == true ? Details.DragRegion
+            : panel == TopPanel.Settings ? Settings.DragRegion
+            : panel == TopPanel.Account ? AccountDrag
+            : TitleDrag;
         if (drag != titleDrag)
         {
             titleDrag = drag;
             SetTitleBar(drag);
         }
-        UpdateTitleBar();
-        ShowPage();
     }
+
+    /// <summary>打开设置页、账号页，或关掉（<see cref="TopPanel.None"/>）。</summary>
+    private void ShowPanel(TopPanel which)
+    {
+        if (which == TopPanel.Settings && panel != TopPanel.Settings)
+        {
+            Settings.Reset();
+        }
+        panel = which;
+        Settings.Visibility = panel == TopPanel.Settings ? Visibility.Visible : Visibility.Collapsed;
+        AccountPage.Visibility = panel == TopPanel.Account ? Visibility.Visible : Visibility.Collapsed;
+        UpdateDrag();
+        UpdateTitleBar();
+    }
+
+    private void OnAccount(object sender, RoutedEventArgs e) => ShowPanel(TopPanel.Account);
+
+    private void OnSettings(object sender, RoutedEventArgs e) => ShowPanel(TopPanel.Settings);
+
+    private void OnClosePanel(object sender, RoutedEventArgs e) => ShowPanel(TopPanel.None);
 
     /// <summary>
     /// 标题栏的样子：在播放页上（窗口按钮用白色）、压在首页大图上（白字，垫一层暗色），
@@ -165,7 +221,7 @@ public sealed partial class MainWindow : Window
     private void UpdateTitleBar()
     {
         var video = Player.Visibility == Visibility.Visible;
-        var onHome = shown == Page.Home && !video && Details.Visibility != Visibility.Visible;
+        var onHome = shown == Page.Home && !video && Details.Visibility != Visibility.Visible && panel == TopPanel.None;
         var hero = onHome && Home.HeroUnderTitleBar;
         TitleBar.RequestedTheme = hero ? ElementTheme.Dark : ElementTheme.Default;
         TitleHeroShade.Opacity = hero ? 1 : 0;
@@ -187,6 +243,15 @@ public sealed partial class MainWindow : Window
             engine.Send(new Command.CloseDetails());
             e.Handled = true;
         }
+        else if (panel == TopPanel.Settings)
+        {
+            Settings.HandleKeyDown(e);
+        }
+        else if (panel == TopPanel.Account && e.Key == Windows.System.VirtualKey.Escape)
+        {
+            ShowPanel(TopPanel.None);
+            e.Handled = true;
+        }
     }
 
     private void OnPreviewKeyUp(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
@@ -198,16 +263,17 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>
-    /// 窗口按钮藏不藏：播放页上下栏收起时（沉浸观看）把标题栏收起来，右上角的三个按钮跟着藏起来；
-    /// 动一下鼠标叫出上下栏时再出来。
+    /// 窗口按钮藏不藏：播放页上把标题栏收起来，右上角的三个按钮一直不出来（和原版一样，顶栏右上角什么都没有）。
     /// </summary>
     private void UpdateCaption()
     {
-        var immersive = Player.Visibility == Visibility.Visible && !Player.BarsShown;
+        var immersive = Player.Visibility == Visibility.Visible;
         var option = immersive ? TitleBarHeightOption.Collapsed : TitleBarHeightOption.Tall;
         if (AppWindow.TitleBar.PreferredHeightOption != option)
         {
             AppWindow.TitleBar.PreferredHeightOption = option;
+            // 标题栏展开回来时窗口按钮重新占地方，右边的留白跟着变（这时窗口大小没变，不会有 SizeChanged）。
+            DispatcherQueue.TryEnqueue(FitCaptionInset);
         }
     }
 
@@ -301,7 +367,9 @@ public sealed partial class MainWindow : Window
     private void FitCaptionInset()
     {
         var scale = Root.XamlRoot?.RasterizationScale ?? 1.0;
-        CaptionInset.Width = new GridLength(AppWindow.TitleBar.RightInset / scale);
+        // 标题栏收起着又全屏时系统给的是负数，列宽不能是负的（会抛异常闪退）。
+        var inset = AppWindow.TitleBar.RightInset / scale;
+        CaptionInset.Width = new GridLength(double.IsFinite(inset) && inset > 0 ? inset : 0);
     }
 
     private void OnDragOver(object sender, DragEventArgs e)

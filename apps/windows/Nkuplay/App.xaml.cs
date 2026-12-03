@@ -9,6 +9,8 @@ public partial class App : Application
     public App()
     {
         InitializeComponent();
+        // 界面里没接住的异常写到标准错误（测试时 Start-Process -RedirectStandardError 看得到），再照常崩溃。
+        UnhandledException += (_, e) => Console.Error.WriteLine($"Nkuplay: 未处理的异常：{e.Exception}\n{e.Message}");
     }
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)

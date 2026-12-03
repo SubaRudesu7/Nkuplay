@@ -29,7 +29,6 @@
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
-                <ColumnDefinition x:Name="CaptionInset" Width="138" />
             </Grid.ColumnDefinitions>
             <Button x:Name="Back" Grid.Column="0" Style="{StaticResource BarButton}" Margin="20,0,12,0"
                     VerticalAlignment="Center" Click="OnBack" ToolTipService.ToolTip="返回">

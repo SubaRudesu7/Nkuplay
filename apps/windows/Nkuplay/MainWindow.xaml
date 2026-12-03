@@ -41,7 +41,8 @@
                 </LinearGradientBrush>
             </Border.Background>
         </Border>
-        <Border x:Name="TitleHeroShade" Grid.Row="0" Height="60" VerticalAlignment="Top"
+        <!-- 跨两行：只放在第 0 行会被切成 48 高，渐隐到一半断掉，下沿一条硬边，整条看着发灰。 -->
+        <Border x:Name="TitleHeroShade" Grid.Row="0" Grid.RowSpan="2" Height="60" VerticalAlignment="Top"
                 IsHitTestVisible="False" Opacity="0">
             <Border.OpacityTransition>
                 <ScalarTransition Duration="0:0:0.2" />

@@ -125,8 +125,6 @@ public sealed partial class PlayerView : UserControl
         Fullscreen.Content = Icon(fullscreen ? "exit_fullscreen" : "fullscreen", 22);
         ToolTipService.SetToolTip(Fullscreen, fullscreen ? "退出全屏" : "全屏");
         ToolTipService.SetToolTip(Back, fullscreen ? "退出全屏" : "返回");
-        // 全屏时窗口按钮不在了，顶栏右边不用再留位置。
-        CaptionInset.Width = new GridLength(fullscreen ? 0 : 138);
     }
 
     internal void Update(State state)
@@ -314,13 +312,7 @@ public sealed partial class PlayerView : UserControl
             bar.Opacity = shown ? 1 : 0;
             bar.IsHitTestVisible = shown;
         }
-        BarsShownChanged?.Invoke(shown);
     }
-
-    /// <summary>上下栏收起或叫出来了：收起时窗口按钮也要藏起来（沉浸观看）。</summary>
-    internal event Action<bool>? BarsShownChanged;
-
-    internal bool BarsShown => barsShown;
 
     private void Active()
     {

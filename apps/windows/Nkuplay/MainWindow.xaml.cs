@@ -48,6 +48,8 @@ public sealed partial class MainWindow : Window
             {
                 Player.FullscreenChanged(IsFullscreen);
             }
+            // 全屏进出、标题栏收起展开以后窗口按钮的宽度会变，重新量一次。
+            DispatcherQueue.TryEnqueue(FitCaptionInset);
         };
         Root.Loaded += (_, _) => FitCaptionInset();
         Root.SizeChanged += (_, _) => FitCaptionInset();
@@ -71,7 +73,6 @@ public sealed partial class MainWindow : Window
         LibraryPage.Attach(engine, this);
         Details.Attach(engine);
         Player.Attach(engine, this);
-        Player.BarsShownChanged += _ => UpdateCaption();
         Closed += (_, _) =>
         {
             Player.Release();
@@ -198,16 +199,17 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>
-    /// 窗口按钮藏不藏：播放页上下栏收起时（沉浸观看）把标题栏收起来，右上角的三个按钮跟着藏起来；
-    /// 动一下鼠标叫出上下栏时再出来。
+    /// 窗口按钮藏不藏：播放页上把标题栏收起来，右上角的三个按钮一直不出来（和原版一样，顶栏右上角什么都没有）。
     /// </summary>
     private void UpdateCaption()
     {
-        var immersive = Player.Visibility == Visibility.Visible && !Player.BarsShown;
+        var immersive = Player.Visibility == Visibility.Visible;
         var option = immersive ? TitleBarHeightOption.Collapsed : TitleBarHeightOption.Tall;
         if (AppWindow.TitleBar.PreferredHeightOption != option)
         {
             AppWindow.TitleBar.PreferredHeightOption = option;
+            // 标题栏展开回来时窗口按钮重新占地方，右边的留白跟着变（这时窗口大小没变，不会有 SizeChanged）。
+            DispatcherQueue.TryEnqueue(FitCaptionInset);
         }
     }
 
@@ -301,7 +303,9 @@ public sealed partial class MainWindow : Window
     private void FitCaptionInset()
     {
         var scale = Root.XamlRoot?.RasterizationScale ?? 1.0;
-        CaptionInset.Width = new GridLength(AppWindow.TitleBar.RightInset / scale);
+        // 标题栏收起着又全屏时系统给的是负数，列宽不能是负的（会抛异常闪退）。
+        var inset = AppWindow.TitleBar.RightInset / scale;
+        CaptionInset.Width = new GridLength(double.IsFinite(inset) && inset > 0 ? inset : 0);
     }
 
     private void OnDragOver(object sender, DragEventArgs e)

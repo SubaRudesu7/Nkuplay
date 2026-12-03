@@ -90,6 +90,7 @@ public sealed partial class PlayerView : UserControl
             },
         };
         Volume.Content = Icon("volume", 22);
+        PanelButton.Content = Icon("settings", 22);
         Fullscreen.Content = Icon("fullscreen", 22);
         PlayPause.Content = Icon("pause", 26);
         foreach (var speed in Speeds)
@@ -105,6 +106,9 @@ public sealed partial class PlayerView : UserControl
         Seek.AddHandler(PointerCaptureLostEvent, new PointerEventHandler((_, _) => EndSeek()), true);
 
         RegisterPropertyChangedCallback(VisibilityProperty, (_, _) => OnShownChanged());
+        PanelView.CloseRequested += ClosePanel;
+        // 面板不要高过画面：上面留出顶栏，下面在底栏上面。
+        Root.SizeChanged += (_, _) => PanelView.MaxHeight = Math.Max(200, Root.ActualHeight - 112 - 64);
     }
 
     /// <summary>拖动窗口用的区域：顶栏空着的地方。</summary>
@@ -115,6 +119,8 @@ public sealed partial class PlayerView : UserControl
         this.engine = engine;
         this.window = window;
         engine.PlaybackChanged += _ => UpdateClock(force: true);
+        PanelView.Attach(engine, window);
+        Match.Attach(engine);
     }
 
     /// <summary>窗口关闭时：放开画面。</summary>
@@ -134,6 +140,8 @@ public sealed partial class PlayerView : UserControl
         {
             return;
         }
+        PanelView.Update(state);
+        Match.Update(state);
         updating = true;
         PlayTitle.Text = state.PlayTitle;
         PlaySubtitle.Text = state.PlaySubtitle;
@@ -189,6 +197,7 @@ public sealed partial class PlayerView : UserControl
                 CompositionTarget.Rendering -= OnRendering;
             }
             DetachVideo();
+            ClosePanel();
         }
     }
 
@@ -287,7 +296,7 @@ public sealed partial class PlayerView : UserControl
 
         // 一会儿不动就收起上下栏；指针在栏上、弹出层开着、正在拖进度条时不收。
         var stay = TimeSpan.FromSeconds(Math.Max(1, state.BarStay));
-        var busy = overBar || openFlyouts > 0 || seeking;
+        var busy = overBar || openFlyouts > 0 || seeking || PanelOpen || Match.Visibility == Visibility.Visible;
         if (barsShown && !busy && now - lastInput > stay)
         {
             ShowBars(false);
@@ -353,6 +362,49 @@ public sealed partial class PlayerView : UserControl
         Focus(FocusState.Programmatic);
     }
 
+    // ——面板——
+
+    private bool PanelOpen => PanelView.Visibility == Visibility.Visible;
+
+    /// <summary>打开面板的一页；已经开着这一页就关掉。</summary>
+    private void TogglePanel(PanelTab tab)
+    {
+        if (PanelOpen && PanelView.Tab == tab)
+        {
+            ClosePanel();
+            return;
+        }
+        PanelView.Visibility = Visibility.Visible;
+        PanelView.Show(tab);
+        PanelButton.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF));
+        Active();
+    }
+
+    private void ClosePanel()
+    {
+        if (!PanelOpen)
+        {
+            return;
+        }
+        PanelView.Visibility = Visibility.Collapsed;
+        PanelButton.ClearValue(BackgroundProperty);
+        Active();
+        Focus(FocusState.Programmatic);
+    }
+
+    /// <summary>底栏的设置按钮：开着就关，关着就打开上次那一页（第一次是弹幕页）。</summary>
+    private void OnPanelButton(object sender, RoutedEventArgs e)
+    {
+        if (PanelOpen)
+        {
+            ClosePanel();
+        }
+        else
+        {
+            TogglePanel(PanelView.Tab is PanelTab.DanmakuList or PanelTab.DanmakuSource or PanelTab.Blocked ? PanelTab.Danmaku : PanelView.Tab);
+        }
+    }
+
     // ——按钮——
 
     private void Send(Command command) => engine?.Send(command);
@@ -406,6 +458,12 @@ public sealed partial class PlayerView : UserControl
 
     private void OnTapped(object sender, TappedRoutedEventArgs e)
     {
+        // 面板开着时点画面只是关掉面板。
+        if (PanelOpen)
+        {
+            ClosePanel();
+            return;
+        }
         Active();
         Focus(FocusState.Pointer);
         tap.Stop();
@@ -445,6 +503,28 @@ public sealed partial class PlayerView : UserControl
     {
         if (state is null || !state.HasVideo)
         {
+            return;
+        }
+        // 在输入框里打字（搜弹幕、加屏蔽词）时不当快捷键。
+        if (FocusManager.GetFocusedElement(XamlRoot) is TextBox)
+        {
+            return;
+        }
+        // 手动匹配开着：只认 Esc（关掉它）。
+        if (Match.Visibility == Visibility.Visible)
+        {
+            if (e.Key == VirtualKey.Escape)
+            {
+                Match.Close();
+                e.Handled = true;
+            }
+            return;
+        }
+        // 面板开着时 Esc 先关面板。
+        if (PanelOpen && e.Key == VirtualKey.Escape)
+        {
+            ClosePanel();
+            e.Handled = true;
             return;
         }
         var keys = state.Keys;
@@ -495,6 +575,9 @@ public sealed partial class PlayerView : UserControl
         else if (Is(keys.Danmaku)) command = new Command.ToggleDanmaku();
         else if (Is(keys.Subtitle)) command = new Command.CycleSubtitle();
         else if (Is(keys.Audio)) command = new Command.CycleAudio();
+        else if (Is(keys.DanmakuPanel)) TogglePanel(PanelTab.Danmaku);
+        else if (Is(keys.Episodes)) TogglePanel(PanelTab.Episodes);
+        else if (Is(keys.Info)) TogglePanel(PanelTab.Info);
         else if (Is(keys.Fullscreen)) ToggleFullscreen();
         else if (Is(keys.ExitFullscreen) && window?.IsFullscreen == true) window.SetFullscreen(false);
         else return;

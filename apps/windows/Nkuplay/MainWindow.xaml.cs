@@ -118,6 +118,18 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    /// <summary>选一个文件（字幕、弹幕文件）；没选时为空。</summary>
+    internal async Task<string?> PickFileAsync(string[] types)
+    {
+        var picker = new FileOpenPicker();
+        foreach (var type in types)
+        {
+            picker.FileTypeFilter.Add(type);
+        }
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+        return (await picker.PickSingleFileAsync())?.Path;
+    }
+
     internal void Open(string path) =>
         engine.Send(new Command.OpenFile(NkuplayFfiMethods.FileSource(path)));
 

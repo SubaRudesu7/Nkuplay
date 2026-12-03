@@ -43,6 +43,17 @@ internal static class Labels
         _ => sort.ToString(),
     };
 
+    public static string Of(DanmakuStatus status) => status switch
+    {
+        DanmakuStatus.Off => "未开启",
+        DanmakuStatus.Unavailable => "未配置",
+        DanmakuStatus.Matching => "正在识别…",
+        DanmakuStatus.Loaded => "已加载",
+        DanmakuStatus.NoMatch => "未识别",
+        DanmakuStatus.Failed => "获取失败",
+        _ => status.ToString(),
+    };
+
     public static string Of(Appearance appearance) => appearance switch
     {
         Appearance.System => "跟随系统",

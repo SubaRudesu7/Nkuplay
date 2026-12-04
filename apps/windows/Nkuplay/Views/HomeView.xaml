@@ -5,7 +5,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
     <!-- 首页（定稿 design/history/home-x3-acrylic.png，空的时候 home-x3-empty-b.png，条目菜单 home-x3-menu.png）：
-         素的浅底（和媒体库一样），左边大卡轮播媒体库的番，右边两张卡是最近播放的两部，下面“观看历史”是再往前的最多 8 条。
+         素的浅底（和媒体库一样），左边大卡轮播媒体库的番，右边两张卡是最近播放的两部，下面“观看历史”是最近播放的最多 8 条（卡上那两部也在里面）。
          卡上的字压在调淡的浅色亚克力底板上（和设置页同一种），底板模糊下面的剧照。 -->
     <UserControl.Resources>
         <ResourceDictionary>

@@ -12,7 +12,7 @@ namespace Nkuplay.Views;
 
 /// <summary>
 /// 首页：左边大卡轮播媒体库里的番（剧照打底，右下角一张小海报，左下亚克力底板上是番名、开播日期、话数、类别和简介，
-/// 右上角翻页点）；右边两张卡是最近播放的两部；下面“观看历史”是再往前的最多 8 条（4 列 2 行）。
+/// 右上角翻页点）；右边两张卡是最近播放的两部；下面“观看历史”是最近播放的最多 8 条（4 列 2 行，卡上那两部也在里面）。
 /// 没有内容的卡就是一块空的亚克力，什么也不放。
 /// </summary>
 public sealed partial class HomeView : UserControl
@@ -303,12 +303,12 @@ public sealed partial class HomeView : UserControl
     // ——观看历史——
 
     /// <summary>
-    /// 最近播放的第 3 部起，最多 8 条：竖海报 84×118（看了一部分底边有进度，看完的右下角有勾）、番名（最多两行）、
+    /// 最近播放的，从最近的一部起（右边两张卡上的也在里面），最多 8 条：竖海报 84×118（看了一部分底边有进度，看完的右下角有勾）、番名（最多两行）、
     /// “第N话 · 今天 19:40”。指针停上去整条浅灰底，右边出现“⋯”：标记为看完、删除（只从首页拿掉）。
     /// </summary>
     private void UpdateHistory(State state)
     {
-        var items = state.Recents.Skip(2).Take(HistoryShown).ToList();
+        var items = state.Recents.Take(HistoryShown).ToList();
         var key = string.Join("#", items.Select(recent => string.Join("|", recent.Id, recent.Source.Url, recent.Title, recent.Episode,
             recent.When, recent.Percent, recent.Finished, recent.Poster.Url, recent.Shot.Url)));
         if (key == shownHistory)
@@ -397,7 +397,8 @@ public sealed partial class HomeView : UserControl
             Background = Brush("HomeMore"),
             VerticalAlignment = VerticalAlignment.Center,
             Content = new FontIcon { Glyph = "", FontSize = 13 },
-            Opacity = 0,
+            // 不悬停时不占位：名字可以用满整行（效果图里也是悬停时才出现）。
+            Visibility = Visibility.Collapsed,
         };
         AutomationProperties.SetName(more, "更多");
         var id = recent.Id;
@@ -450,7 +451,7 @@ public sealed partial class HomeView : UserControl
         void Hover(bool on)
         {
             item.Background = on ? Brush("HomeHover") : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-            more.Opacity = on ? 1 : 0;
+            more.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         }
         item.PointerEntered += (_, _) => Hover(true);
         item.PointerExited += (_, _) => Hover(menuOpen);

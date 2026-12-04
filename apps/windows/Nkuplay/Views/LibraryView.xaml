@@ -5,114 +5,224 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:views="using:Nkuplay.Views">
 
+    <!-- 媒体库（定稿 design/library/lib2-a*.png，“苹果·居中分段”）：顶上正中是筛选的分段控件，右边刷新、“⋯”、添加；
+         下面 6 列海报墙。整页（连标题栏下面）是浅色底 #fbfbfd，深色是 #202020。 -->
     <UserControl.Resources>
-        <!-- 海报墙上的一部番：海报（看了一部分底边有进度，看完的右上角有勾），作品名，集数和看到哪里。
-             点开进详情页，右键有更多。 -->
-        <DataTemplate x:Key="SeriesTemplate" x:DataType="views:SeriesCard">
-            <Button Padding="0" Background="Transparent" BorderThickness="0" Click="OnSeries" Tag="{x:Bind Id}"
-                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalAlignment="Top"
-                    ToolTipService.ToolTip="{x:Bind Title}">
-                <Button.ContextFlyout>
-                    <MenuFlyout>
-                        <MenuFlyoutItem Text="{x:Bind ResumeText}" Tag="{x:Bind Id}" Click="OnResume">
-                            <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE768;" /></MenuFlyoutItem.Icon>
-                        </MenuFlyoutItem>
-                        <MenuFlyoutItem Text="详情" Tag="{x:Bind Id}" Click="OnSeries">
-                            <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE946;" /></MenuFlyoutItem.Icon>
-                        </MenuFlyoutItem>
-                        <MenuFlyoutSeparator />
-                        <MenuFlyoutItem Text="标记为看完" Tag="{x:Bind Id}" Click="OnFinish" IsEnabled="{x:Bind CanFinish}">
-                            <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE73E;" /></MenuFlyoutItem.Icon>
-                        </MenuFlyoutItem>
-                        <MenuFlyoutItem Text="重新识别…" Tag="{x:Bind Id}" Click="OnReidentify">
-                            <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE72C;" /></MenuFlyoutItem.Icon>
-                        </MenuFlyoutItem>
-                        <MenuFlyoutItem Text="在文件夹中显示" Tag="{x:Bind Id}" Click="OnReveal">
-                            <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE838;" /></MenuFlyoutItem.Icon>
-                        </MenuFlyoutItem>
-                        <MenuFlyoutSeparator />
-                        <MenuFlyoutItem Text="从媒体库隐藏" Tag="{x:Bind Id}" Click="OnHide"
-                                        Foreground="{ThemeResource SystemFillColorCriticalBrush}">
-                            <MenuFlyoutItem.Icon><FontIcon Glyph="&#xED1A;" /></MenuFlyoutItem.Icon>
-                        </MenuFlyoutItem>
-                    </MenuFlyout>
-                </Button.ContextFlyout>
-                <StackPanel Spacing="4">
-                    <Grid Height="210" CornerRadius="6" Background="{ThemeResource AccentFillColorDisabledBrush}">
-                        <FontIcon Glyph="&#xE768;" FontSize="22" Visibility="{x:Bind NoPicture}" />
-                        <Image Source="{x:Bind Picture}" Stretch="UniformToFill" />
-                        <Border Visibility="{x:Bind FinishedBadge}" Width="22" Height="22" CornerRadius="11" Margin="8"
-                                HorizontalAlignment="Right" VerticalAlignment="Top" Background="{ThemeResource AccentFillColorDefaultBrush}">
-                            <FontIcon Glyph="&#xE73E;" FontSize="12" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
-                        </Border>
-                        <ProgressBar Visibility="{x:Bind ProgressShown}" Value="{x:Bind Progress}" Maximum="1"
-                                     VerticalAlignment="Bottom" Margin="0" />
-                    </Grid>
-                    <TextBlock Text="{x:Bind Title}" FontWeight="SemiBold" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
-                    <TextBlock Text="{x:Bind Note}" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                </StackPanel>
-            </Button>
-        </DataTemplate>
+        <ResourceDictionary>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="LibBack" Color="#FFFBFBFD" />
+                    <SolidColorBrush x:Key="LibText" Color="#FF1D1D1F" />
+                    <SolidColorBrush x:Key="LibSub" Color="#FF86868B" />
+                    <!-- 分段控件：槽是 12% 的 rgb(118,118,128)，选中的一段白色；数字灰色。 -->
+                    <SolidColorBrush x:Key="LibSegTrack" Color="#1F767680" />
+                    <SolidColorBrush x:Key="LibSegOn" Color="#FFFFFFFF" />
+                    <SolidColorBrush x:Key="LibSegRim" Color="#0A000000" />
+                    <SolidColorBrush x:Key="LibCount" Color="#FF86868B" />
+                    <!-- 海报一圈半像素的细边。 -->
+                    <SolidColorBrush x:Key="LibPosterRim" Color="#14000000" />
+                    <SolidColorBrush x:Key="LibPosterEmpty" Color="#FFE8E8ED" />
+                    <!-- 弹出层（“⋯”和右键）：浅色、一圈淡边；菜单里的灰字、分隔线、排序的槽。 -->
+                    <SolidColorBrush x:Key="LibFly" Color="#FFFBFBFB" />
+                    <SolidColorBrush x:Key="LibFlyRim" Color="#14000000" />
+                    <SolidColorBrush x:Key="LibFlyHead" Color="#FF777777" />
+                    <SolidColorBrush x:Key="LibFlyNote" Color="#FF888888" />
+                    <SolidColorBrush x:Key="LibFlyX" Color="#FF666666" />
+                    <SolidColorBrush x:Key="LibFlyRule" Color="#14000000" />
+                    <SolidColorBrush x:Key="LibSortTrack" Color="#0D000000" />
+                    <SolidColorBrush x:Key="LibSortOn" Color="#FFFFFFFF" />
+                    <SolidColorBrush x:Key="LibDanger" Color="#FFC42B1C" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Default">
+                    <SolidColorBrush x:Key="LibBack" Color="#FF202020" />
+                    <SolidColorBrush x:Key="LibText" Color="#FFFFFFFF" />
+                    <SolidColorBrush x:Key="LibSub" Color="#FF98989D" />
+                    <SolidColorBrush x:Key="LibSegTrack" Color="#3D767680" />
+                    <SolidColorBrush x:Key="LibSegOn" Color="#FF5A5A5E" />
+                    <SolidColorBrush x:Key="LibSegRim" Color="#00000000" />
+                    <SolidColorBrush x:Key="LibCount" Color="#FFA1A1A6" />
+                    <SolidColorBrush x:Key="LibPosterRim" Color="#14FFFFFF" />
+                    <SolidColorBrush x:Key="LibPosterEmpty" Color="#FF2C2C2E" />
+                    <SolidColorBrush x:Key="LibFly" Color="#FF2C2C2C" />
+                    <SolidColorBrush x:Key="LibFlyRim" Color="#1AFFFFFF" />
+                    <SolidColorBrush x:Key="LibFlyHead" Color="#FF9A9A9A" />
+                    <SolidColorBrush x:Key="LibFlyNote" Color="#FF999999" />
+                    <SolidColorBrush x:Key="LibFlyX" Color="#FFAAAAAA" />
+                    <SolidColorBrush x:Key="LibFlyRule" Color="#1AFFFFFF" />
+                    <SolidColorBrush x:Key="LibSortTrack" Color="#14FFFFFF" />
+                    <SolidColorBrush x:Key="LibSortOn" Color="#FF5A5A5E" />
+                    <SolidColorBrush x:Key="LibDanger" Color="#FFFF99A4" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
 
-        <!-- 第一次扫描时：灰色的骨架。 -->
-        <DataTemplate x:Key="SkeletonTemplate" x:DataType="views:SeriesCard">
-            <StackPanel Spacing="6">
-                <Border Height="210" CornerRadius="6" Background="{ThemeResource ControlStrongFillColorDisabledBrush}" />
-                <Border Height="14" Width="110" HorizontalAlignment="Left" CornerRadius="3" Background="{ThemeResource ControlStrongFillColorDisabledBrush}" />
-                <Border Height="12" Width="48" HorizontalAlignment="Left" CornerRadius="3" Background="{ThemeResource ControlStrongFillColorDisabledBrush}" />
-            </StackPanel>
-        </DataTemplate>
+            <!-- 弹出层的外框：圆角 10、内边距 6、浅色底一圈淡边。 -->
+            <Style x:Key="LibFlyout" TargetType="FlyoutPresenter" BasedOn="{StaticResource DefaultFlyoutPresenterStyle}">
+                <Setter Property="Background" Value="{ThemeResource LibFly}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource LibFlyRim}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="10" />
+                <Setter Property="Padding" Value="6" />
+                <Setter Property="MinWidth" Value="0" />
+                <Setter Property="MaxWidth" Value="400" />
+            </Style>
+            <Style x:Key="LibMenu" TargetType="MenuFlyoutPresenter" BasedOn="{StaticResource DefaultMenuFlyoutPresenterStyle}">
+                <Setter Property="Background" Value="{ThemeResource LibFly}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource LibFlyRim}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="10" />
+                <Setter Property="Padding" Value="6" />
+                <Setter Property="MinWidth" Value="232" />
+            </Style>
+            <!-- 菜单的一行：34 高，图标和字隔 12，13 号字，圆角 5。 -->
+            <Style x:Key="LibMenuItem" TargetType="MenuFlyoutItem" BasedOn="{StaticResource DefaultMenuFlyoutItemStyle}">
+                <Setter Property="Height" Value="34" />
+                <Setter Property="MinHeight" Value="34" />
+                <Setter Property="Padding" Value="10,0,10,0" />
+                <Setter Property="FontSize" Value="13" />
+                <Setter Property="CornerRadius" Value="5" />
+                <Setter Property="Margin" Value="0" />
+            </Style>
+            <!-- “⋯”里的一行按钮（打开文件、文件夹）：没有底，指针停上去淡淡一层。 -->
+            <Style x:Key="LibFlyRow" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="CornerRadius" Value="5" />
+                <Setter Property="HorizontalAlignment" Value="Stretch" />
+                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            </Style>
+
+            <!-- 海报墙上的一部番：圆角 12 的海报（一圈细边，下面一层柔和的投影；看了一部分底边有进度，看完的右上角有勾），
+                 作品名（最多两行），集数和看到哪里。点开进详情页，右键有更多；右键菜单开着时海报外面一圈强调色的框。 -->
+            <DataTemplate x:Key="SeriesTemplate" x:DataType="views:SeriesCard">
+                <!-- 最外一层不裁剪：投影和右键时的框画在按钮外面（按钮会把伸出去的部分切掉）。
+                     第 0、1 个孩子是投影层和同样大小的圆角矩形（OnCardLoaded 里加），最后一个是框。 -->
+                <Grid SizeChanged="OnCardSized" Loaded="OnCardLoaded" VerticalAlignment="Top">
+                <Button Padding="0" Background="Transparent" BorderThickness="0" Click="OnSeries" Tag="{x:Bind Id}"
+                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalAlignment="Top"
+                        ToolTipService.ToolTip="{x:Bind Title}">
+                    <Button.ContextFlyout>
+                        <MenuFlyout MenuFlyoutPresenterStyle="{StaticResource LibMenu}" Opening="OnMenuOpening" Closed="OnMenuClosed">
+                            <MenuFlyoutItem Style="{StaticResource LibMenuItem}" Text="{x:Bind ResumeText}" Tag="{x:Bind Id}" Click="OnResume">
+                                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE768;" /></MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutItem Style="{StaticResource LibMenuItem}" Text="详情" Tag="{x:Bind Id}" Click="OnSeries">
+                                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE946;" /></MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutSeparator Padding="4,5,4,5" />
+                            <MenuFlyoutItem Style="{StaticResource LibMenuItem}" Text="标记为看完" Tag="{x:Bind Id}" Click="OnFinish" IsEnabled="{x:Bind CanFinish}">
+                                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE73E;" /></MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutItem Style="{StaticResource LibMenuItem}" Text="重新识别…" Tag="{x:Bind Id}" Click="OnReidentify">
+                                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE72C;" /></MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutItem Style="{StaticResource LibMenuItem}" Text="在文件夹中显示" Tag="{x:Bind Id}" Click="OnReveal">
+                                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE838;" /></MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutSeparator Padding="4,5,4,5" />
+                            <MenuFlyoutItem Style="{StaticResource LibMenuItem}" Text="从媒体库隐藏" Tag="{x:Bind Id}" Click="OnHide"
+                                            Foreground="{ThemeResource LibDanger}">
+                                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xED1A;" Foreground="{ThemeResource LibDanger}" /></MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                        </MenuFlyout>
+                    </Button.ContextFlyout>
+                    <StackPanel>
+                        <Grid CornerRadius="12" Background="{ThemeResource LibPosterEmpty}" VerticalAlignment="Top">
+                                <FontIcon Glyph="&#xE768;" FontSize="22" Visibility="{x:Bind NoPicture}" />
+                                <Image Source="{x:Bind Picture}" Stretch="UniformToFill" />
+                                <Border Visibility="{x:Bind FinishedBadge}" Width="22" Height="22" CornerRadius="11" Margin="8"
+                                        HorizontalAlignment="Right" VerticalAlignment="Top" Background="{ThemeResource AccentFillColorDefaultBrush}">
+                                    <FontIcon Glyph="&#xE73E;" FontSize="12" Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
+                                </Border>
+                                <ProgressBar Visibility="{x:Bind ProgressShown}" Value="{x:Bind Progress}" Maximum="1"
+                                             VerticalAlignment="Bottom" Margin="0" />
+                                <Border CornerRadius="12" BorderThickness="0.5" BorderBrush="{ThemeResource LibPosterRim}" />
+                        </Grid>
+                        <TextBlock Margin="0,12,0,0" Text="{x:Bind Title}" FontSize="14" FontWeight="SemiBold" LineHeight="19"
+                                   LineStackingStrategy="BlockLineHeight" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Margin="0,3,0,0" Text="{x:Bind Note}" FontSize="13" Foreground="{ThemeResource LibSub}" />
+                    </StackPanel>
+                </Button>
+                <Border Margin="-5" CornerRadius="17" BorderThickness="2" Visibility="Collapsed" VerticalAlignment="Top"
+                        IsHitTestVisible="False" BorderBrush="{ThemeResource AccentFillColorDefaultBrush}" />
+                </Grid>
+            </DataTemplate>
+
+            <!-- 第一次扫描时：灰色的骨架。 -->
+            <DataTemplate x:Key="SkeletonTemplate" x:DataType="views:SeriesCard">
+                <StackPanel Spacing="6">
+                    <Border SizeChanged="OnSkeletonSized" CornerRadius="12" Background="{ThemeResource ControlStrongFillColorDisabledBrush}" />
+                    <Border Height="14" Width="110" HorizontalAlignment="Left" CornerRadius="3" Background="{ThemeResource ControlStrongFillColorDisabledBrush}" />
+                    <Border Height="12" Width="48" HorizontalAlignment="Left" CornerRadius="3" Background="{ThemeResource ControlStrongFillColorDisabledBrush}" />
+                </StackPanel>
+            </DataTemplate>
+        </ResourceDictionary>
     </UserControl.Resources>
 
-    <ScrollViewer>
-        <StackPanel Padding="64,12,64,48" Spacing="8">
-            <!-- 左上按观看状态筛选；右上刷新、“⋯”（打开文件、文件夹、排序）、添加文件夹。 -->
-            <Grid Height="64">
-                <StackPanel x:Name="Filters" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" />
-                <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" VerticalAlignment="Center">
-                    <Button x:Name="Refresh" Width="34" Height="34" Padding="0" CornerRadius="17" Click="OnRefresh"
-                            ToolTipService.ToolTip="刷新">
-                        <FontIcon Glyph="&#xE72C;" FontSize="14" />
-                    </Button>
-                    <Button Width="34" Height="34" Padding="0" CornerRadius="17" ToolTipService.ToolTip="更多">
-                        <FontIcon Glyph="&#xE712;" FontSize="14" />
-                        <Button.Flyout>
-                            <Flyout Placement="BottomEdgeAlignedRight">
-                                <StackPanel Width="280" Spacing="6">
-                                    <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Background="Transparent"
-                                            BorderThickness="0" Click="OnOpenFile">
-                                        <StackPanel Orientation="Horizontal" Spacing="10">
-                                            <FontIcon Glyph="&#xE8E5;" FontSize="14" />
-                                            <TextBlock Text="打开文件…" />
-                                        </StackPanel>
-                                    </Button>
-                                    <MenuFlyoutSeparator />
-                                    <TextBlock Text="文件夹" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                    <TextBlock x:Name="NoFolders" Text="还没有加入文件夹。" FontSize="13"
-                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                    <StackPanel x:Name="Folders" Spacing="6" />
-                                    <MenuFlyoutSeparator />
-                                    <TextBlock Text="排序" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                                    <StackPanel x:Name="Sorts" Orientation="Horizontal" Spacing="4" />
-                                </StackPanel>
-                            </Flyout>
-                        </Button.Flyout>
-                    </Button>
-                    <Button Width="34" Height="34" Padding="0" CornerRadius="17" Style="{StaticResource AccentButtonStyle}"
-                            Click="OnAddFolder" ToolTipService.ToolTip="添加文件夹">
-                        <FontIcon Glyph="&#xE710;" FontSize="14" />
-                    </Button>
-                </StackPanel>
-            </Grid>
+    <!-- 整页铺底色，从窗口最上面开始（标题栏下面也是这个底色）；内容从标题栏下面开始滚动。 -->
+    <Grid Background="{ThemeResource LibBack}">
+        <ScrollViewer x:Name="Scroller" Margin="0,48,0,0">
+            <StackPanel Padding="72,14,72,48">
+                <!-- 顶上一条：正中按观看状态筛选；右边刷新、“⋯”（打开文件、文件夹、排序）、添加文件夹。 -->
+                <Grid Height="40">
+                    <Border x:Name="FilterTrack" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="2"
+                            CornerRadius="9" Background="{ThemeResource LibSegTrack}">
+                        <Grid x:Name="Filters" />
+                    </Border>
+                    <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <Button x:Name="Refresh" Width="34" Height="34" Padding="0" CornerRadius="17" Click="OnRefresh"
+                                Background="Transparent" BorderThickness="0" ToolTipService.ToolTip="刷新">
+                            <FontIcon Glyph="&#xE72C;" FontSize="14" />
+                        </Button>
+                        <Button Width="34" Height="34" Padding="0" CornerRadius="17" Background="Transparent" BorderThickness="0"
+                                ToolTipService.ToolTip="更多" AutomationProperties.Name="更多">
+                            <FontIcon Glyph="&#xE712;" FontSize="14" />
+                            <Button.Flyout>
+                                <Flyout Placement="BottomEdgeAlignedRight" FlyoutPresenterStyle="{StaticResource LibFlyout}">
+                                    <StackPanel Width="286">
+                                        <Button Style="{StaticResource LibFlyRow}" Height="34" Padding="10,0,10,0" Click="OnOpenFile">
+                                            <StackPanel Orientation="Horizontal" Spacing="12">
+                                                <FontIcon Glyph="&#xE8E5;" FontSize="14" Width="16" />
+                                                <TextBlock Text="打开文件…" FontSize="13" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Border Height="1" Margin="4,5,4,5" Background="{ThemeResource LibFlyRule}" />
+                                        <TextBlock Text="文件夹" Padding="10,8,10,4" FontSize="12" Foreground="{ThemeResource LibFlyHead}" />
+                                        <TextBlock x:Name="NoFolders" Text="还没有加入文件夹。" Padding="10,7,10,7" FontSize="13"
+                                                   Foreground="{ThemeResource LibFlyNote}" />
+                                        <StackPanel x:Name="Folders" />
+                                        <Border Height="1" Margin="4,5,4,5" Background="{ThemeResource LibFlyRule}" />
+                                        <TextBlock Text="排序" Padding="10,8,10,4" FontSize="12" Foreground="{ThemeResource LibFlyHead}" />
+                                        <!-- 排序：灰槽里三格平分，选中的一格白底带一点投影。 -->
+                                        <Border Margin="6,2,6,6" Padding="3" CornerRadius="6" Background="{ThemeResource LibSortTrack}">
+                                            <Grid x:Name="Sorts">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                            </Grid>
+                                        </Border>
+                                    </StackPanel>
+                                </Flyout>
+                            </Button.Flyout>
+                        </Button>
+                        <Button Width="34" Height="34" Padding="0" CornerRadius="17" Style="{StaticResource AccentButtonStyle}"
+                                Click="OnAddFolder" ToolTipService.ToolTip="添加文件夹" AutomationProperties.Name="添加文件夹">
+                            <FontIcon Glyph="&#xE710;" FontSize="14" />
+                        </Button>
+                    </StackPanel>
+                </Grid>
 
-            <TextBlock x:Name="Message" Visibility="Collapsed" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <TextBlock x:Name="Message" Margin="0,30,0,0" Visibility="Collapsed" Foreground="{ThemeResource LibSub}" />
 
-            <ItemsRepeater x:Name="Wall" ItemTemplate="{StaticResource SeriesTemplate}">
-                <ItemsRepeater.Layout>
-                    <!-- 每格都按两行标题留高度：格子大小按第一张算，标题两行的会被切掉“几集”那行。 -->
-                    <UniformGridLayout MinItemWidth="148" MinItemHeight="284" MinColumnSpacing="18" MinRowSpacing="18" ItemsStretch="Fill" />
-                </ItemsRepeater.Layout>
-            </ItemsRepeater>
-        </StackPanel>
-    </ScrollViewer>
+                <!-- 6 列：格宽按海报墙的实际宽度算（见 OnWallSized），每格都按两行标题留高度。 -->
+                <ItemsRepeater x:Name="Wall" Margin="0,30,0,0" ItemTemplate="{StaticResource SeriesTemplate}" SizeChanged="OnWallSized">
+                    <ItemsRepeater.Layout>
+                        <UniformGridLayout x:Name="WallLayout" MinItemWidth="190" MinItemHeight="340" MinColumnSpacing="28"
+                                           MinRowSpacing="34" ItemsStretch="None" />
+                    </ItemsRepeater.Layout>
+                </ItemsRepeater>
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
 </UserControl>

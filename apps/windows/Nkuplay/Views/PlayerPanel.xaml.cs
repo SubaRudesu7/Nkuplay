@@ -494,8 +494,10 @@ public sealed partial class PlayerPanel : UserControl
             chips.HorizontalAlignment = HorizontalAlignment.Right;
             return Line(label, chips);
         }
+        // 面板只有 380 宽，放五个会挤出一行，这里不给“30 秒”（设置页里还能选）。
+        var steps = Enum.GetValues<SeekStep>().Where(step => step != SeekStep.Thirty).ToArray();
         return Stack(
-            Choices("快进快退", binder.Chips(Enum.GetValues<SeekStep>(), Labels.Of, s => s.SeekChoice, v => new Command.SetSeekStep(v))),
+            Choices("快进快退", binder.Chips(steps, Labels.Of, s => s.SeekChoice, v => new Command.SetSeekStep(v))),
             Choices("长按快进", binder.Chips(Enum.GetValues<HoldRate>(), Labels.Of, s => s.HoldChoice, v => new Command.SetHoldRate(v))));
     }
 

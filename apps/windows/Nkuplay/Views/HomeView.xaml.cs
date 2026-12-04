@@ -12,7 +12,7 @@ namespace Nkuplay.Views;
 
 /// <summary>
 /// 首页：左边大卡轮播媒体库里的番（剧照打底，右下角一张小海报，左下亚克力底板上是番名、开播日期、话数、类别和简介，
-/// 右上角翻页点）；右边两张卡是最近播放的两部；下面“观看历史”是最近播放的最多 8 条（4 列 2 行，卡上那两部也在里面）。
+/// 底部正中翻页点）；右边两张卡是最近播放的两部；下面“观看历史”是最近播放的最多 8 条（4 列 2 行，卡上那两部也在里面）。
 /// 没有内容的卡就是一块空的亚克力，什么也不放。
 /// </summary>
 public sealed partial class HomeView : UserControl
@@ -98,7 +98,7 @@ public sealed partial class HomeView : UserControl
 
     /// <summary>
     /// 大卡 880×440、圆角 12：剧照打底（没有剧照用海报）；左下一块亚克力底板（离边 24、宽 600），上面番名 30 号、
-    /// “开播日期 · N 话 · 类别”、两行简介；右下角 120×170 的小海报（白描边、投影）；右上角翻页点。点开进详情页。
+    /// “开播日期 · N 话 · 类别”、两行简介；右下角 120×170 的小海报（白描边、投影）；底部正中翻页点（离底边 16）。点开进详情页。
     /// </summary>
     private void UpdateBig(State state)
     {
@@ -189,16 +189,16 @@ public sealed partial class HomeView : UserControl
             content.Children.Add(framed);
         }
 
-        // 右上角的翻页点：6×6 的半透明白点，正在显示的那个拉长成 18、全白。点了换到那一部。
+        // 底部正中的翻页点（离底边 16）：6×6 的半透明白点，正在显示的那个拉长成 18、全白。点了换到那一部。
         if (state.HeroDots.Length > 1)
         {
             var dots = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
                 Spacing = 6,
-                HorizontalAlignment = HorizontalAlignment.Right,
-                VerticalAlignment = VerticalAlignment.Top,
-                Margin = new Thickness(0, 24, 28, 0),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Margin = new Thickness(0, 0, 0, 16),
             };
             foreach (var dot in state.HeroDots)
             {

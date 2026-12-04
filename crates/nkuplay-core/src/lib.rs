@@ -11,6 +11,7 @@ mod picture;
 mod playback;
 mod player;
 pub mod runtime;
+mod schedule;
 mod settings;
 mod shin;
 pub mod shortcut;
@@ -25,8 +26,8 @@ use nkuplay_protocol::{
     AfterEnd, Amount, Appearance, Aspect, Backdrop, BarStay, CommandError, DanmakuFont,
     DanmakuStatus, DayChip, DetailComment, DetailEpisode, DetailFact, DetailGroup, DetailScore,
     DetailTag, Effect, Fill, Folder, HeroDot, HoldRate, HomeMark, KeyAction, LibraryFilter,
-    LibrarySort, Link, MediaSource, Page, PlayPhase, Playback, Recent, Section, SeekStep, Series,
-    ShinAnime, ShinStatus, SkipMode, State, Toggle, Upscale, Weekday,
+    LibrarySort, Link, MediaSource, Page, PlayPhase, Playback, Recent, Schedule, ScheduleRow,
+    Section, SeekStep, Series, ShinAnime, ShinStatus, SkipMode, State, Toggle, Upscale, Weekday,
 };
 use shin::Season;
 use std::collections::{HashMap, HashSet};
@@ -200,11 +201,13 @@ pub(crate) fn unix_now() -> u64 {
         .map_or(0, |elapsed| elapsed.as_secs())
 }
 
-/// 今天是哪一天、属于哪一季；测试时可以固定下来。
+/// 今天是哪一天、属于哪一季，和现在的时刻；测试时可以固定下来。
 #[derive(Clone)]
 struct Today {
     weekday: Weekday,
     date: chrono::NaiveDate,
+    /// 现在的时刻。新番时间表靠它算播了没有、还有几分钟。
+    clock: fn() -> chrono::DateTime<chrono::Utc>,
 }
 
 impl Today {
@@ -213,6 +216,7 @@ impl Today {
         Self {
             weekday: weekday(date.weekday().num_days_from_monday() as u8),
             date,
+            clock: chrono::Utc::now,
         }
     }
 
@@ -299,6 +303,8 @@ pub struct NkuplayEngine {
     /// 打开着视频时，下一次读位置（每秒）和记进度（每 5 秒）的时刻。
     next_tick: Option<Instant>,
     next_record: Option<Instant>,
+    /// 有新番列表以后，每到整分钟重算一次时间表（播了没有、还有几分钟）。
+    next_minute: Option<Instant>,
 }
 
 /// 上一次跳转之后多久以内，连按方向键接着上一次的目标算。
@@ -424,10 +430,10 @@ impl NkuplayEngine {
 
     /// 宿主最晚在这个时刻调用 [`Self::run_timers`]；没有要定时做的事时为空。
     pub fn next_timer(&self) -> Option<Instant> {
-        match (self.next_tick, self.next_record) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        }
+        [self.next_tick, self.next_record, self.next_minute]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     /// 做到了时候的定时的事：每秒读一次位置，播放时每 5 秒记一次看到哪里。
@@ -444,6 +450,16 @@ impl NkuplayEngine {
                 self.record_progress_at(now);
             }
         }
+        if self.next_minute.is_some_and(|at| at <= now) {
+            self.publish_schedule();
+            self.next_minute = Some(now + self.to_next_minute());
+        }
+    }
+
+    /// 从现在到下一个整分钟还有多久（多等半秒，免得早到一点又算成上一分钟）。
+    fn to_next_minute(&self) -> Duration {
+        let second = (self.today.clock)().timestamp().rem_euclid(60) as u64;
+        Duration::from_millis((60 - second) * 1000 + 500)
     }
 
     /// 应用要退出了：记下看到哪里、留下画面，然后关掉播放器。
@@ -513,6 +529,21 @@ impl NkuplayEngine {
                 shin_shown: Vec::new(),
                 shin_count: 0,
                 shin_error: String::new(),
+                schedule: Schedule {
+                    day: today.weekday,
+                    today: today.weekday,
+                    days: Vec::new(),
+                    month: 1,
+                    date: 1,
+                    rows: Vec::new(),
+                    untimed: Vec::new(),
+                    count: 0,
+                    upcoming: 0,
+                    now_at: -1,
+                    now: String::new(),
+                    next_day: today.weekday,
+                    next: Vec::new(),
+                },
                 folders: Vec::new(),
                 folder_count: 0,
                 series: Vec::new(),
@@ -681,6 +712,7 @@ impl NkuplayEngine {
             playback: Playback::idle(),
             next_tick: None,
             next_record: None,
+            next_minute: None,
         };
         engine.publish_library();
         engine.publish_shin();
@@ -929,28 +961,107 @@ impl NkuplayEngine {
 
     /// 新番列表里 `day` 那天更新的番，按播出时间排，不知道时间的在后面。
     fn shin_on(&self, day: &Weekday) -> Vec<ShinAnime> {
-        let mut shown: Vec<ShinAnime> = self
+        self.shows_on(day)
+            .into_iter()
+            .map(|(anime, _)| anime)
+            .collect()
+    }
+
+    /// 和 [`Self::shin_on`] 一样，每部还带着第一次播出的时刻（不知道时为空）。
+    fn shows_on(&self, day: &Weekday) -> Vec<(ShinAnime, Option<chrono::DateTime<chrono::Utc>>)> {
+        let mut shown: Vec<_> = self
             .season
             .iter()
             .flat_map(|season| season.anime.iter())
             .filter(|anime| weekday(anime.day) == *day)
             .map(|anime| {
                 let (poster, has_poster) = poster(anime.poster.as_deref());
-                ShinAnime {
+                let first = self.airtimes.first_airing(&anime.title);
+                let anime = ShinAnime {
                     id: anime.id,
                     title: anime.title.clone(),
                     poster,
                     has_poster,
-                    time: self
-                        .airtimes
-                        .first_airing(&anime.title)
-                        .map(beijing_time)
-                        .unwrap_or_default(),
-                }
+                    time: first.map(beijing_time).unwrap_or_default(),
+                };
+                (anime, first)
             })
             .collect();
-        shown.sort_by(|a, b| (a.time.is_empty(), &a.time).cmp(&(b.time.is_empty(), &b.time)));
+        shown.sort_by(|(a, _), (b, _)| {
+            (a.time.is_empty(), &a.time).cmp(&(b.time.is_empty(), &b.time))
+        });
         shown
+    }
+
+    /// 把新番时间表放进界面状态：选中那天每部播的是第几话、播了没有，和后一天的番。
+    fn publish_schedule(&mut self) {
+        let now = (self.today.clock)();
+        let here = now.with_timezone(&schedule::beijing());
+        let today = here.weekday().num_days_from_monday() as u8;
+        let chosen = Weekday::ALL
+            .iter()
+            .position(|day| *day == self.state.schedule.day)
+            .unwrap_or(0) as u8;
+        let date = here.date_naive() + chrono::Duration::days(i64::from(chosen) - i64::from(today));
+
+        let mut rows = Vec::new();
+        let mut untimed = Vec::new();
+        for (anime, first) in self.shows_on(&weekday(chosen)) {
+            let Some(first) = first else {
+                untimed.push(anime);
+                continue;
+            };
+            let slot = schedule::slot(first, date, now);
+            rows.push(ScheduleRow {
+                id: anime.id,
+                title: anime.title,
+                poster: anime.poster,
+                has_poster: anime.has_poster,
+                time: anime.time,
+                episode: slot.episode,
+                aired: slot.aired,
+                minutes_left: slot.minutes_left,
+                soon: false,
+            });
+        }
+        let soonest = rows
+            .iter()
+            .filter(|row| !row.aired)
+            .map(|row| row.minutes_left)
+            .min();
+        for row in &mut rows {
+            row.soon = !row.aired && Some(row.minutes_left) == soonest;
+        }
+        let next_day = weekday((chosen + 1) % 7);
+        let next = self.shin_on(&next_day);
+
+        let shown = &mut self.state.schedule;
+        shown.today = weekday(today);
+        shown.days = (0..7)
+            .map(|at| DayChip {
+                id: i64::from(at) + 301,
+                day: weekday(at),
+                on: at == chosen,
+            })
+            .collect();
+        shown.month = i64::from(date.month());
+        shown.date = i64::from(date.day());
+        shown.count = (rows.len() + untimed.len()) as i64;
+        shown.upcoming = rows.iter().filter(|row| !row.aired).count() as i64;
+        shown.now_at = if chosen == today {
+            rows.iter().filter(|row| row.aired).count() as i64
+        } else {
+            -1
+        };
+        shown.now = here.format("%H:%M").to_string();
+        shown.rows = rows;
+        shown.untimed = untimed;
+        shown.next_day = next_day;
+
+        shown.next = next;
+        if self.season.is_some() && self.next_minute.is_none() {
+            self.next_minute = Some(Instant::now() + self.to_next_minute());
+        }
     }
 
     /// 把继续观看和媒体库放进界面状态。
@@ -1471,6 +1582,8 @@ impl NkuplayEngine {
                 on: weekday(at) == self.state.shin_day,
             })
             .collect();
+        // 时间表用的是同一份列表。
+        self.publish_schedule();
     }
 
     fn take_season(&mut self, season: Season) {
@@ -1754,6 +1867,12 @@ impl nkuplay_protocol::Commands for NkuplayEngine {
     fn show_day(&mut self, day: Weekday) -> Result<(), CommandError> {
         self.state.shin_day = day;
         self.publish_shin();
+        Ok(())
+    }
+
+    fn show_schedule_day(&mut self, day: Weekday) -> Result<(), CommandError> {
+        self.state.schedule.day = day;
+        self.publish_schedule();
         Ok(())
     }
 
@@ -2466,11 +2585,21 @@ mod tests {
         HELD.lock().unwrap().push(job);
     }
 
+    /// 测试里的“现在”：2026 年 11 月 16 日（星期一）北京时间 21:40。
+    fn test_now() -> chrono::DateTime<chrono::Utc> {
+        use chrono::TimeZone;
+        schedule::beijing()
+            .with_ymd_and_hms(2026, 11, 16, 21, 40, 0)
+            .unwrap()
+            .with_timezone(&chrono::Utc)
+    }
+
     /// 测试里的“今天”：2026 年 11 月 16 日，星期一，属于 202610 这一季。
     fn today() -> Today {
         Today {
             weekday: Weekday::Monday,
             date: chrono::NaiveDate::from_ymd_opt(2026, 11, 16).unwrap(),
+            clock: test_now,
         }
     }
 
@@ -3260,6 +3389,68 @@ mod tests {
         assert_eq!(engine.state.shin_month, 10);
         let on: Vec<_> = engine.state.shin_days.iter().map(|day| day.on).collect();
         assert_eq!(on, [true, false, false, false, false, false, false]);
+    }
+
+    #[test]
+    fn the_schedule_tells_the_episode_and_how_long_until_it_airs() {
+        let mut list = shin::tests::FakeApi::season();
+        list.list
+            .insert(0, shin::tests::intro(5, "没有时间的番", 1));
+        let mut engine = NkuplayEngine::new(
+            None,
+            Sources {
+                shin: shin::Source::new(Some(Box::new(list)), None),
+                airtimes: airtimes::Source::new(
+                    Some(Box::new(airtimes::tests::FakeApi::default())),
+                    None,
+                ),
+                ..no_sources()
+            },
+            library::Store::new(None),
+            today(),
+            at_once,
+        );
+        engine.load_shin().unwrap();
+        engine.load_home().unwrap();
+        engine.wake();
+        let schedule = &engine.state.schedule;
+        assert_eq!(
+            (schedule.day, schedule.today),
+            (Weekday::Monday, Weekday::Monday)
+        );
+        assert_eq!((schedule.month, schedule.date), (11, 16));
+        assert_eq!((schedule.count, schedule.upcoming), (2, 1));
+        // 10 月 5 日 23:30 开播，11 月 16 日是第 7 话，21:40 时还有 110 分钟。
+        let row = &schedule.rows[0];
+        assert_eq!(
+            (row.title.as_str(), row.time.as_str()),
+            ("周一的番", "23:30")
+        );
+        assert_eq!(
+            (row.episode, row.aired, row.minutes_left, row.soon),
+            (7, false, 110, true)
+        );
+        assert_eq!(schedule.untimed[0].title, "没有时间的番");
+        assert_eq!((schedule.now_at, schedule.now.as_str()), (0, "21:40"));
+        assert_eq!(
+            (schedule.next_day, schedule.next.len() as i64),
+            (Weekday::Tuesday, 0)
+        );
+        assert!(engine.next_timer().is_some());
+
+        // 换到周日：这一周的周日还没到，后一天是周一。
+        engine.show_schedule_day(Weekday::Sunday).unwrap();
+        let schedule = &engine.state.schedule;
+        assert_eq!(
+            (schedule.month, schedule.date, schedule.now_at),
+            (11, 22, -1)
+        );
+        assert_eq!(schedule.untimed[0].title, "周日的番");
+        assert_eq!(
+            (schedule.next_day, schedule.next.len() as i64),
+            (Weekday::Monday, 2)
+        );
+        assert!(schedule.days[6].on);
     }
 
     #[test]

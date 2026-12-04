@@ -19,6 +19,8 @@
 
         <!-- 首页从窗口最上面开始：大图在标题栏下面。 -->
         <views:HomeView x:Name="Home" Grid.Row="0" Grid.RowSpan="2" />
+        <!-- 新番时间表也从窗口最上面开始：海报墙垫在标题栏下面。 -->
+        <views:ScheduleView x:Name="SchedulePage" Grid.Row="0" Grid.RowSpan="2" Visibility="Collapsed" />
 
         <!-- 别的页在标题栏下面。 -->
         <Grid x:Name="Pages" Grid.Row="1">
@@ -66,7 +68,10 @@
             </Grid.ColumnDefinitions>
             <TextBlock Grid.Column="0" Text="Nkuplay" FontSize="18" FontWeight="Bold"
                        VerticalAlignment="Center" Margin="30,0,24,0" />
-            <StackPanel x:Name="Nav" Grid.Column="1" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center" />
+            <!-- 新番时间表上页面胶囊包在一颗深色亚克力胶囊里，别的页面这一层什么也不画。 -->
+            <Border x:Name="NavCapsule" Grid.Column="1" VerticalAlignment="Center" CornerRadius="17" BorderThickness="1">
+                <StackPanel x:Name="Nav" Orientation="Horizontal" Spacing="2" />
+            </Border>
             <Border x:Name="TitleDrag" Grid.Column="2" Background="Transparent" />
             <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center" Margin="0,0,16,0">
                 <!-- 登录还没做：点开是账号页的占位。 -->

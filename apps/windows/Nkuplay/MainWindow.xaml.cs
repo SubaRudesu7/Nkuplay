@@ -4,6 +4,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Media;
 using Nkuplay.Host;
 using uniffi.nkuplay_ffi;
 using uniffi.nkuplay_protocol;
@@ -39,6 +40,8 @@ public sealed partial class MainWindow : Window
     /// <summary>打开着的设置页或账号页。</summary>
     private TopPanel panel = TopPanel.None;
     private State? state;
+    /// <summary>页面胶囊现在是不是压在新番时间表的亚克力上（选中色不一样，要重建）。</summary>
+    private bool navGlass;
 
     public MainWindow()
     {
@@ -82,6 +85,7 @@ public sealed partial class MainWindow : Window
         Home.Attach(engine, this);
         Home.HeroUnderTitleBarChanged += _ => UpdateTitleBar();
         LibraryPage.Attach(engine, this);
+        SchedulePage.Attach(engine);
         Details.Attach(engine);
         Settings.Attach(engine);
         Settings.CloseRequested += () => ShowPanel(TopPanel.None);
@@ -163,6 +167,7 @@ public sealed partial class MainWindow : Window
         UpdateNav(state);
         Home.Update(state);
         LibraryPage.Update(state);
+        SchedulePage.Update(state);
         Details.Update(state);
         Settings.Update(state);
         Details.Visibility = state.DetailOpen ? Visibility.Visible : Visibility.Collapsed;
@@ -223,11 +228,58 @@ public sealed partial class MainWindow : Window
         var video = Player.Visibility == Visibility.Visible;
         var onHome = shown == Page.Home && !video && Details.Visibility != Visibility.Visible && panel == TopPanel.None;
         var hero = onHome && Home.HeroUnderTitleBar;
-        TitleBar.RequestedTheme = hero ? ElementTheme.Dark : ElementTheme.Default;
+        var glass = shown == Page.Schedule && !video && Details.Visibility != Visibility.Visible && panel == TopPanel.None;
+        TitleBar.RequestedTheme = hero || glass ? ElementTheme.Dark : ElementTheme.Default;
         TitleHeroShade.Opacity = hero ? 1 : 0;
         TitleShade.Opacity = onHome && !hero ? 1 : 0;
-        CaptionOverVideo(video || hero);
+        Glass(glass);
+        CaptionOverVideo(video || hero || glass);
         UpdateCaption();
+    }
+
+    /// <summary>
+    /// 新番时间表上的标题栏：页面胶囊和“登录”各包在一颗深色亚克力胶囊里，设置按钮没有底；
+    /// 选中的页面是 20% 的白底白字。
+    /// </summary>
+    private void Glass(bool on)
+    {
+        NavCapsule.Padding = new Thickness(on ? 3 : 0);
+        AccountButton.Height = on ? 34 : 32;
+        AccountButton.Padding = new Thickness(on ? 14 : 12, 0, on ? 14 : 12, 0);
+        AccountButton.CornerRadius = new CornerRadius(on ? 17 : 16);
+        SettingsButton.Opacity = on ? 0.7 : 1;
+        if (on)
+        {
+            var glass = (Brush)Application.Current.Resources["GlassDark"];
+            var rim = new SolidColorBrush(Windows.UI.Color.FromArgb(0x1A, 0xFF, 0xFF, 0xFF));
+            var clear = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            NavCapsule.Background = glass;
+            NavCapsule.BorderBrush = rim;
+            AccountButton.Background = glass;
+            AccountButton.BorderBrush = rim;
+            SettingsButton.Background = clear;
+            SettingsButton.BorderBrush = clear;
+        }
+        else
+        {
+            NavCapsule.Background = null;
+            NavCapsule.BorderBrush = null;
+            // 清掉才回到按钮样式里的底色。
+            AccountButton.ClearValue(Control.BackgroundProperty);
+            AccountButton.ClearValue(Control.BorderBrushProperty);
+            SettingsButton.ClearValue(Control.BackgroundProperty);
+            SettingsButton.ClearValue(Control.BorderBrushProperty);
+        }
+        if (on != navGlass)
+        {
+            navGlass = on;
+            // 胶囊的选中色在模板套上时就定了，换了要重建。
+            navPages = [];
+            if (state is not null)
+            {
+                UpdateNav(state);
+            }
+        }
     }
 
     /// <summary>播放页开着时，按键都先交给它（快捷键不管焦点在哪个按钮上）。</summary>
@@ -321,6 +373,18 @@ public sealed partial class MainWindow : Window
                     Style = (Style)Application.Current.Resources["NavPill"],
                     Tag = page,
                 };
+                if (navGlass)
+                {
+                    var white = Windows.UI.Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF);
+                    pill.Resources["ToggleButtonBackgroundChecked"] = new SolidColorBrush(Windows.UI.Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF));
+                    pill.Resources["ToggleButtonBackgroundCheckedPointerOver"] = new SolidColorBrush(Windows.UI.Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF));
+                    pill.Resources["ToggleButtonBackgroundCheckedPressed"] = new SolidColorBrush(Windows.UI.Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF));
+                    pill.Resources["ToggleButtonForegroundChecked"] = new SolidColorBrush(white);
+                    pill.Resources["ToggleButtonForegroundCheckedPointerOver"] = new SolidColorBrush(white);
+                    pill.Resources["ToggleButtonForegroundCheckedPressed"] = new SolidColorBrush(white);
+                    pill.Resources["ToggleButtonBorderBrushChecked"] = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+                    pill.Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(0xCC, 0xFF, 0xFF, 0xFF));
+                }
                 pill.Click += (_, _) =>
                 {
                     shown = page;
@@ -343,7 +407,14 @@ public sealed partial class MainWindow : Window
         }
         Home.Visibility = shown == Page.Home ? Visibility.Visible : Visibility.Collapsed;
         LibraryPage.Visibility = shown == Page.Library ? Visibility.Visible : Visibility.Collapsed;
-        NotYet.Visibility = shown is Page.Home or Page.Library ? Visibility.Collapsed : Visibility.Visible;
+        SchedulePage.Visibility = shown == Page.Schedule ? Visibility.Visible : Visibility.Collapsed;
+        NotYet.Visibility = shown is Page.Home or Page.Library or Page.Schedule ? Visibility.Collapsed : Visibility.Visible;
+        if (shown == Page.Schedule)
+        {
+            // 时间表和首页用同一份新番列表和播出时间；都只准备一次。
+            engine.Send(new Command.LoadShin());
+            engine.Send(new Command.LoadHome());
+        }
         UpdateTitleBar();
     }
 

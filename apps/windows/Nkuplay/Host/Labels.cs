@@ -26,6 +26,19 @@ internal static class Labels
         _ => day.ToString(),
     };
 
+    /// <summary>日期后面的“星期五”。</summary>
+    public static string Long(Weekday day) => day switch
+    {
+        Weekday.Monday => "星期一",
+        Weekday.Tuesday => "星期二",
+        Weekday.Wednesday => "星期三",
+        Weekday.Thursday => "星期四",
+        Weekday.Friday => "星期五",
+        Weekday.Saturday => "星期六",
+        Weekday.Sunday => "星期日",
+        _ => day.ToString(),
+    };
+
     public static string Of(LibraryFilter filter) => filter switch
     {
         LibraryFilter.All => "全部",

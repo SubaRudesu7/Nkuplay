@@ -320,6 +320,57 @@ pub struct ShinAnime {
     pub time: String,
 }
 
+/// 新番时间表上的一行：一部番在那一天播的那一集。
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct ScheduleRow {
+    /// 弹弹play 的作品编号。
+    pub id: i64,
+    pub title: String,
+    pub poster: MediaSource,
+    pub has_poster: bool,
+    /// 播出时间（北京时间，例如“22:30”）。
+    pub time: String,
+    /// 第几话；还没开播时为 0。
+    pub episode: i64,
+    /// 已经播了。
+    pub aired: bool,
+    /// 还有几分钟播；播了的为 -1。
+    pub minutes_left: i64,
+    /// 这一天里最近要播的那一档（可能有几部同时）。
+    pub soon: bool,
+}
+
+/// 新番时间表：选中的那一天，和它的后一天。
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct Schedule {
+    /// 选中的是星期几（这一周，周一开始）；默认是今天。
+    pub day: Weekday,
+    /// 今天是星期几（北京时间）。
+    pub today: Weekday,
+    /// 周一到周日的按钮，编号从 301 起。
+    pub days: Vec<DayChip>,
+    /// 选中那天的月和日。
+    pub month: i64,
+    pub date: i64,
+    /// 那天知道时间的番，按时间排。
+    pub rows: Vec<ScheduleRow>,
+    /// 那天不知道时间的番。
+    pub untimed: Vec<ShinAnime>,
+    /// 那天一共几部（`rows` 和 `untimed` 加起来）。
+    pub count: i64,
+    /// 那天还没播的有几部（只算知道时间的）。
+    pub upcoming: i64,
+    /// 选中的是今天时，“现在”那条线画在第几行前面（`rows` 的下标，可以等于行数）；不是今天时为 -1。
+    pub now_at: i64,
+    /// 现在几点（北京时间，例如“21:40”）。
+    pub now: String,
+    /// 选中那天的后一天：是星期几，和那天的番（按时间排，不知道时间的在后面）。
+    pub next_day: Weekday,
+    pub next: Vec<ShinAnime>,
+}
+
 /// 媒体库里的一个文件夹。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
@@ -820,6 +871,9 @@ pub struct State {
     /// 获取新番失败的原因；没有失败时为空。
     pub shin_error: String,
 
+    /// 新番时间表页。
+    pub schedule: Schedule,
+
     /// 媒体库里的文件夹，按添加顺序。
     pub folders: Vec<Folder>,
     /// `folders` 的个数。
@@ -1068,6 +1122,9 @@ commands! {
 
     /// 只显示 `day` 那天更新的新番。
     ShowDay => fn show_day(day: Weekday);
+
+    /// 新番时间表看 `day` 那天（这一周的）。
+    ShowScheduleDay => fn show_schedule_day(day: Weekday);
 
     /// 把一个文件夹加入媒体库，并在后台数出里面的视频。
     AddFolder => fn add_folder(folder: MediaSource);

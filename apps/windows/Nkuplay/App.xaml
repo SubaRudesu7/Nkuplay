@@ -38,6 +38,11 @@
             </ResourceDictionary.MergedDictionaries>
 
 
+            <!-- 调淡的亚克力（用户定的，不用系统默认值）。深色的压在图片上：底色浓度 0、亮度浓度 0.35，
+                 对应效果图的 rgba(18,18,18,.34) 加模糊。 -->
+            <AcrylicBrush x:Key="GlassDark" TintColor="#FF121212" TintOpacity="0" TintLuminosityOpacity="0.35"
+                          FallbackColor="#CC1C1C1C" />
+
             <!-- 顶栏的页面胶囊：选中时白底，没选中时透明。 -->
             <Style x:Key="NavPill" TargetType="ToggleButton" BasedOn="{StaticResource DefaultToggleButtonStyle}">
                 <Setter Property="CornerRadius" Value="14" />
@@ -46,6 +51,14 @@
                 <Setter Property="BorderThickness" Value="0" />
                 <Setter Property="Background" Value="Transparent" />
                 <Setter Property="FontSize" Value="14" />
+            </Style>
+
+            <!-- 新番时间表的星期：压在深色亚克力上，没选中是白字，选中是白底黑字。 -->
+            <Style x:Key="DayPill" TargetType="ToggleButton" BasedOn="{StaticResource NavPill}">
+                <Setter Property="CornerRadius" Value="16" />
+                <Setter Property="Padding" Value="16,7" />
+                <Setter Property="FontSize" Value="13" />
+                <Setter Property="Foreground" Value="#D9FFFFFF" />
             </Style>
 
             <!-- 设置页、播放页面板里的“几选一”：灰色的胶囊槽里，选中的一格是浅色块（和顶栏的页面胶囊一样）。 -->

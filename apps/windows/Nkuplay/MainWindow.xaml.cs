@@ -87,7 +87,6 @@ public sealed partial class MainWindow : Window
         engine.EffectRequested += OnEffect;
         engine.CommandFailed += (command, error) => Debug.WriteLine($"Nkuplay: {command}: {error.Code} {error.Message}");
         Home.Attach(engine, this);
-        Home.HeroUnderTitleBarChanged += _ => UpdateTitleBar();
         LibraryPage.Attach(engine, this);
         SchedulePage.Attach(engine);
         Details.Attach(engine);
@@ -224,22 +223,19 @@ public sealed partial class MainWindow : Window
     private void OnClosePanel(object sender, RoutedEventArgs e) => ShowPanel(TopPanel.None);
 
     /// <summary>
-    /// 标题栏的样子：在播放页上（窗口按钮用白色）、压在首页大图上（白字，垫一层暗色），
-    /// 或者首页的内容滚到它下面（垫页面底色），其他页面什么也不垫。
+    /// 标题栏的样子：在播放页上（窗口按钮用白色）、新番时间表上（深色玻璃），
+    /// 首页和媒体库上（浅灰胶囊，定稿 lib2-a），其他页面是普通的样子。
     /// </summary>
     private void UpdateTitleBar()
     {
         var video = Player.Visibility == Visibility.Visible;
-        var onHome = shown == Page.Home && !video && Details.Visibility != Visibility.Visible && panel == TopPanel.None;
-        var hero = onHome && Home.HeroUnderTitleBar;
-        var glass = shown == Page.Schedule && !video && Details.Visibility != Visibility.Visible && panel == TopPanel.None;
-        var library = shown == Page.Library && !video && Details.Visibility != Visibility.Visible && panel == TopPanel.None;
-        TitleBar.RequestedTheme = hero || glass ? ElementTheme.Dark : ElementTheme.Default;
-        TitleHeroShade.Opacity = hero ? 1 : 0;
-        TitleShade.Opacity = onHome && !hero ? 1 : 0;
+        var page = !video && Details.Visibility != Visibility.Visible && panel == TopPanel.None;
+        var glass = shown == Page.Schedule && page;
+        var library = shown is Page.Library or Page.Home && page;
+        TitleBar.RequestedTheme = glass ? ElementTheme.Dark : ElementTheme.Default;
         Glass(glass);
         LibraryBar(library);
-        CaptionOverVideo(video || hero || glass);
+        CaptionOverVideo(video || glass);
         UpdateCaption();
     }
 

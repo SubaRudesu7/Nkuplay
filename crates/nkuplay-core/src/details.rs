@@ -382,6 +382,20 @@ pub fn summary(details: &BangumiDetails) -> String {
         .join("\n")
 }
 
+/// 开播日期的文字：制作信息里的“放送开始”（`2026年7月5日`），没有时用第一集的首播日期（原样）；都没有时为空。
+pub fn premiere_text(details: &BangumiDetails) -> String {
+    fact(details, "放送开始")
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            details
+                .episodes
+                .iter()
+                .find_map(|episode| episode.air_date.clone())
+        })
+        .unwrap_or_default()
+}
+
 /// 开播的年和月：制作信息里的“放送开始”（`2026年7月5日`），没有时用第一集的首播日期。
 pub fn premiere(details: &BangumiDetails) -> Option<(i32, u32)> {
     let numbers = |text: &str| -> Vec<u32> {

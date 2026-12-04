@@ -4,6 +4,7 @@ mod airtimes;
 mod danmaku;
 mod details;
 mod files;
+mod home;
 mod library;
 mod library_page;
 mod naming;
@@ -25,7 +26,7 @@ use nkuplay_mpv::{DanmakuComment, DanmakuMode};
 use nkuplay_protocol::{
     AfterEnd, Amount, Appearance, Aspect, Backdrop, BarStay, CommandError, DanmakuFont,
     DanmakuStatus, DayChip, DetailComment, DetailEpisode, DetailFact, DetailGroup, DetailScoreRow,
-    DetailScoreSite, DetailTag, Effect, Fill, Folder, HeroDot, HoldRate, HomeMark, KeyAction,
+    DetailScoreSite, DetailTag, Effect, Fill, Folder, HoldRate, HomeMark, HomeShow, KeyAction,
     LibraryFilter, LibrarySort, Link, MediaSource, Page, PlayPhase, Playback, Recent, Schedule,
     ScheduleRow, Section, SeekStep, Series, ShinAnime, ShinStatus, SkipMode, State, Toggle,
     Upscale, Weekday,
@@ -268,8 +269,12 @@ pub struct NkuplayEngine {
     playing: Option<(String, Instant)>,
     /// 继续观看卡片上的画面存在哪里；没有时不存。
     shots: Option<PathBuf>,
-    /// 首页大图正在显示的那个视频的地址。
-    hero_url: Option<String>,
+    /// 首页大卡正在显示的那部番（媒体库里的编号）。
+    hero_key: Option<i64>,
+    /// 首页大卡轮播的每一部番。
+    hero_shows: Vec<HomeShow>,
+    /// 大卡用的剧照：作品编号到图片；查过没有的记成空。
+    series_stills: HashMap<i64, Option<PathBuf>>,
     /// 首页大图用的剧照：作品编号和集数到图片；查过没有的记成空，免得反复读文件。
     hero_stills: HashMap<(i64, u32), Option<PathBuf>>,
     /// 作品的类别，也是查过就记下。
@@ -689,7 +694,9 @@ impl NkuplayEngine {
             backdrop: (String::new(), 0),
             playing: None,
             shots: sources.shots,
-            hero_url: None,
+            hero_key: None,
+            hero_shows: Vec::new(),
+            series_stills: HashMap::new(),
             hero_stills: HashMap::new(),
             kinds: HashMap::new(),
             home_loaded: false,
@@ -856,11 +863,8 @@ impl NkuplayEngine {
                     Some(still) if shot.is_none() || recent.shot_black == Some(true) => Some(still),
                     _ => shot.cloned(),
                 };
-                let percent = self
-                    .library
-                    .progress
-                    .get(&recent.url)
-                    .map_or(0, |watched| watched.percent());
+                let watched = self.library.progress.get(&recent.url).copied();
+                let percent = watched.map_or(0, |watched| watched.percent());
                 Recent {
                     id: index as i64 + 1,
                     title: recent.title.clone(),
@@ -878,6 +882,8 @@ impl NkuplayEngine {
                     backdrop: picture.map_or_else(|| poster_source.clone(), MediaSource::file),
                     poster: poster_source,
                     has_poster,
+                    when: self.when_of(watched.map_or(0, |watched| watched.at)),
+                    finished: watched.is_some_and(|watched| watched.finished()),
                 }
             })
             .collect()
@@ -917,6 +923,7 @@ impl NkuplayEngine {
     /// 缓存里的详情或剧照变了：首页记下的重新查。
     fn forget_looked_up(&mut self) {
         self.hero_stills.clear();
+        self.series_stills.clear();
         self.kinds.clear();
     }
 
@@ -924,27 +931,6 @@ impl NkuplayEngine {
     fn tmdb_of(&self, anime_id: i64) -> Option<(i64, u32)> {
         let info = self.details_source.cached(anime_id)?;
         details::tmdb(info.details.as_ref()?)
-    }
-
-    /// 把首页大图放进界面状态；正在显示的那部不在了就换成第一部。
-    fn publish_hero(&mut self) {
-        let recents = &self.state.recents;
-        let at = self
-            .hero_url
-            .as_ref()
-            .and_then(|url| recents.iter().position(|recent| &recent.source.url == url))
-            .unwrap_or(0);
-        let shown = recents.get(at).cloned();
-        self.hero_url = shown.as_ref().map(|recent| recent.source.url.clone());
-        self.state.hero_dots = recents
-            .iter()
-            .enumerate()
-            .map(|(index, recent)| HeroDot {
-                id: recent.id,
-                on: index == at,
-            })
-            .collect();
-        self.state.hero = shown.into_iter().collect();
     }
 
     /// 把今天更新的新番放进界面状态。
@@ -1074,7 +1060,6 @@ impl NkuplayEngine {
             })
             .collect();
         self.state.recent_count = self.state.recents.len() as i64;
-        self.publish_hero();
         self.state.folder_count = self.state.folders.len() as i64;
 
         // 隐藏了的番不上海报墙。
@@ -1103,6 +1088,8 @@ impl NkuplayEngine {
             .collect();
         self.state.series_count = self.state.series.len() as i64;
         self.publish_library_page();
+        // 首页大卡轮的是媒体库的番，要在海报墙算好以后。
+        self.publish_hero();
         self.state.library_scanning = !self.scanning.is_empty();
         self.publish_detail();
     }
@@ -1542,8 +1529,12 @@ impl NkuplayEngine {
                 .progress
                 .get(&url)
                 .map_or(0, |watched| watched.percent());
-            let shown = self.state.recents.iter_mut().chain(&mut self.state.hero);
-            for recent in shown.filter(|recent| recent.source.url == url) {
+            for recent in self
+                .state
+                .recents
+                .iter_mut()
+                .filter(|recent| recent.source.url == url)
+            {
                 recent.percent = percent;
                 recent.bar = bar_of(percent);
             }
@@ -2001,7 +1992,7 @@ impl nkuplay_protocol::Commands for NkuplayEngine {
             return Ok(());
         }
         // 详情已经在缓存里的番，取它最近看的那一集的一张剧照；不为此向弹弹play 发请求。
-        let wanted: Vec<(i64, u32, u32)> = self
+        let mut wanted: Vec<(i64, u32, u32)> = self
             .library
             .watching()
             .into_iter()
@@ -2011,6 +2002,8 @@ impl nkuplay_protocol::Commands for NkuplayEngine {
                 Some((tv, season, episode))
             })
             .collect();
+        // 大卡轮播的媒体库番：还没有剧照的取第一集的。
+        wanted.extend(self.wanted_series_stills());
         if wanted.is_empty() {
             return Ok(());
         }
@@ -2025,20 +2018,21 @@ impl nkuplay_protocol::Commands for NkuplayEngine {
     }
 
     fn show_hero(&mut self, id: i64) -> Result<(), CommandError> {
-        if let Some(recent) = self.state.recents.iter().find(|recent| recent.id == id) {
-            self.hero_url = Some(recent.source.url.clone());
-            self.publish_hero();
-        }
+        self.show_hero_at(id);
         Ok(())
     }
 
     fn step_hero(&mut self, step: i64) -> Result<(), CommandError> {
-        let count = self.state.recents.len() as i64;
-        if count > 0 {
-            let at = self.state.hero.first().map_or(0, |hero| hero.id - 1);
-            self.show_hero(at.saturating_add(step).rem_euclid(count) + 1)?;
-        }
+        self.step_hero_by(step);
         Ok(())
+    }
+
+    fn finish_recent(&mut self, id: i64) -> Result<(), CommandError> {
+        self.finish_recent_at(id)
+    }
+
+    fn hide_recent(&mut self, id: i64) -> Result<(), CommandError> {
+        self.hide_recent_at(id)
     }
 
     fn clear_progress(&mut self) -> Result<(), CommandError> {
@@ -3146,26 +3140,60 @@ mod tests {
     }
 
     #[test]
-    fn the_home_page_pages_through_the_shows_being_watched() {
+    fn the_home_card_pages_through_the_shows_in_the_library() {
         let mut engine = engine(None, at_once);
         assert!(engine.state.hero.is_empty());
         engine.step_hero(1).unwrap();
-        for file in ["C:/a.mkv", "C:/b.mkv", "C:/c.mkv"] {
-            engine.open_file(MediaSource::file(file)).unwrap();
-        }
-        assert_eq!(engine.state.hero_dots.len(), 3);
+        // 继续播放里的视频不上大卡，媒体库里的番才上。
+        engine.open_file(MediaSource::file("C:/a.mkv")).unwrap();
+        assert!(engine.state.hero.is_empty());
+        let anime = shows("home-hero");
+        engine.add_folder(MediaSource::file(&anime.0)).unwrap();
+        engine.wake();
+        assert_eq!(engine.state.hero_dots.len(), 2);
         let at = |engine: &NkuplayEngine| engine.state.hero[0].id;
         engine.show_hero(1).unwrap();
         engine.step_hero(1).unwrap();
         assert_eq!(at(&engine), 2);
-        engine.step_hero(2).unwrap();
+        assert!(engine.state.hero_dots[1].on);
+        engine.step_hero(1).unwrap();
         assert_eq!(at(&engine), 1);
         engine.step_hero(-1).unwrap();
-        assert_eq!(at(&engine), 3);
-        assert!(engine.state.hero_dots[2].on);
+        assert_eq!(at(&engine), 2);
+        // 点开的是媒体库里的那部番；没有剧照（没缓存过详情）时界面用海报。
+        let shown = &engine.state.hero[0];
+        assert_eq!(
+            engine.state.series[shown.series_id as usize - 1].title,
+            shown.title
+        );
+        assert!(!shown.has_still);
         // 没有的编号什么也不做。
         engine.show_hero(9).unwrap();
-        assert_eq!(at(&engine), 3);
+        assert_eq!(at(&engine), 2);
+    }
+
+    #[test]
+    fn a_recent_can_be_finished_or_taken_off_the_home_page_until_it_is_played_again() {
+        let mut engine = engine(None, at_once);
+        for file in ["C:/a.mkv", "C:/b.mkv"] {
+            engine.open_file(MediaSource::file(file)).unwrap();
+        }
+        let url = |engine: &NkuplayEngine, at: usize| engine.state.recents[at].source.url.clone();
+        let b = url(&engine, 0);
+        assert!(!engine.state.recents[0].finished);
+        engine.finish_recent(1).unwrap();
+        assert!(engine.state.recents[0].finished);
+        assert!(!engine.state.recents[0].when.is_empty());
+        // 拿掉的不在首页了，看到哪里还记着。
+        engine.hide_recent(1).unwrap();
+        assert_eq!(engine.state.recents.len(), 1);
+        assert_ne!(url(&engine, 0), b);
+        assert!(engine.library.progress.contains_key(&b));
+        // 再播放就回来。
+        engine.open_file(MediaSource::file("C:/b.mkv")).unwrap();
+        assert_eq!(engine.state.recents.len(), 2);
+        assert_eq!(url(&engine, 0), b);
+        assert!(engine.hide_recent(9).is_err());
     }
 
     #[test]
@@ -3189,7 +3217,6 @@ mod tests {
         engine.wake();
         let recent = &engine.state.recents[0];
         assert!(recent.sharp && recent.backdrop.url.ends_with("a.jpg"));
-        assert_eq!(engine.state.hero[0].backdrop, recent.backdrop);
     }
 
     #[test]

@@ -100,6 +100,13 @@ impl NkuplayEngine {
             .filter(|series| filter == LibraryFilter::All || filter_of(series) == filter)
             .cloned()
             .collect();
+        self.sort_series(&mut shown);
+        self.state.library_shown = shown;
+    }
+
+    /// 按设置里的媒体库排序排好（首页大卡也用这个顺序）。
+    pub(crate) fn sort_series(&self, shown: &mut [Series]) {
+        let sort = settings::library_sort_of(&self.settings.library_sort);
         match sort {
             // 海报墙本来按作品名排。
             LibrarySort::Name => {}
@@ -118,7 +125,6 @@ impl NkuplayEngine {
                 shown.sort_by_key(|series| std::cmp::Reverse(last[&series.id]));
             }
         }
-        self.state.library_shown = shown;
     }
 
     /// 每部番第一次出现在第几个文件夹的第几部：越大越晚加入。

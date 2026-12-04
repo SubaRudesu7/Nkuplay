@@ -274,6 +274,34 @@ pub struct Recent {
     pub has_backdrop: bool,
     /// 大图是剧照或离开时的画面（清晰显示）；否则是海报（虚化显示）。
     pub sharp: bool,
+    /// 上次看的时候：“今天 20:00”“昨天 00:27”“11月24日”（不是今年的带年份）；没记下时为空。
+    pub when: String,
+    /// 这一集看完了。
+    pub finished: bool,
+}
+
+/// 首页大卡轮播的一部番（媒体库里的，按媒体库的排序）。
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct HomeShow {
+    /// 翻页点的编号，从 1 起。
+    pub id: i64,
+    /// 媒体库里的编号（`OpenSeries` 用）。
+    pub series_id: i64,
+    pub title: String,
+    /// 卡底：这部番的一张 TMDB 剧照（横图）；`has_still` 为假时没有剧照，界面用海报代替。
+    pub still: MediaSource,
+    pub has_still: bool,
+    pub poster: MediaSource,
+    pub has_poster: bool,
+    /// 开播日期，例如“2026年7月3日”；不知道时为空。
+    pub premiere: String,
+    /// 一共几话；不知道时为 0。
+    pub episode_count: i64,
+    /// 作品类别，例如“TV动画”；不知道时为空。
+    pub kind: String,
+    /// 简介；不知道时为空。
+    pub summary: String,
 }
 
 /// 首页大图下面的一个翻页点。
@@ -503,7 +531,6 @@ choice! {
         Home => ("Home", "首页"),
         Library => ("Library", "媒体库"),
         Schedule => ("Schedule", "新番时间表"),
-        History => ("History", "观看历史"),
     }
 }
 
@@ -851,9 +878,9 @@ pub struct State {
     pub recents: Vec<Recent>,
     /// `recents` 的个数。
     pub recent_count: i64,
-    /// 首页大图正在显示的那一部：没有或一个。
-    pub hero: Vec<Recent>,
-    /// 大图的翻页点，和 `recents` 一一对应。
+    /// 首页大卡正在显示的那一部：没有或一个。
+    pub hero: Vec<HomeShow>,
+    /// 大卡的翻页点，媒体库里每部番一个。
     pub hero_dots: Vec<HeroDot>,
     /// 首页大图旁的记号：到了 102，大图就滚出去了。
     pub home_marks: Vec<HomeMark>,
@@ -1163,14 +1190,20 @@ commands! {
     /// 背景固定一张（`fixed` 为真），或轮换。每部番各记各的。
     SetBackdropFixed => fn set_backdrop_fixed(fixed: bool);
 
-    /// 首页出现：为继续播放里的番准备大图。
+    /// 首页出现：为继续播放和大卡里的番准备剧照。
     LoadHome => fn load_home();
 
-    /// 首页大图换成继续播放里编号为 `id` 的那一部。
+    /// 首页大卡换成翻页点编号为 `id` 的那一部。
     ShowHero => fn show_hero(id: i64);
 
-    /// 首页大图往后换 `step` 部，负数往前，到头了从另一头接着来。
+    /// 首页大卡往后换 `step` 部，负数往前，到头了从另一头接着来。
     StepHero => fn step_hero(step: i64);
+
+    /// 把继续播放里编号为 `id` 的那一集记成看完了。
+    FinishRecent => fn finish_recent(id: i64);
+
+    /// 把继续播放里编号为 `id` 的那一部从首页拿掉（看到哪里不变）；再播放这部番时又会回来。
+    HideRecent => fn hide_recent(id: i64);
 
     /// 忘掉详情页这部番每一集看到哪里。
     ClearProgress => fn clear_progress();

@@ -104,7 +104,7 @@ impl Default for Settings {
 }
 
 /// 顶栏能放的页面，默认的顺序。
-const PAGES: [&str; 4] = ["home", "library", "schedule", "history"];
+const PAGES: [&str; 3] = ["home", "library", "schedule"];
 
 /// 读存下的设置；没有或读不出来时是默认的。
 pub fn load(folder: Option<&PathBuf>) -> Settings {
@@ -337,7 +337,7 @@ macro_rules! names {
 }
 
 names!(appearance_name, appearance_of, Appearance { System => "system", Light => "light", Dark => "dark" });
-names!(page_name, page_of, Page { Home => "home", Library => "library", Schedule => "schedule", History => "history" });
+names!(page_name, page_of, Page { Home => "home", Library => "library", Schedule => "schedule" });
 names!(after_end_name, after_end_of, AfterEnd { Next => "next", Loop => "loop", Stop => "stop", Back => "back" });
 names!(skip_mode_name, skip_mode_of, SkipMode { Button => "button", Off => "off", Auto => "auto" });
 names!(upscale_name, upscale_of, Upscale { Off => "off", Light => "light", Standard => "standard", High => "high" });
@@ -449,12 +449,7 @@ mod tests {
             .collect();
         assert_eq!(
             pages,
-            [
-                ("library", true),
-                ("home", false),
-                ("schedule", false),
-                ("history", false)
-            ]
+            [("library", true), ("home", false), ("schedule", false)]
         );
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -462,12 +457,12 @@ mod tests {
     #[test]
     fn the_last_page_stays_on_and_pages_move() {
         let mut settings = Settings::default();
-        for page in [Page::Home, Page::Library, Page::Schedule, Page::History] {
+        for page in [Page::Home, Page::Library, Page::Schedule] {
             settings.show_page(&page, false);
         }
         assert_eq!(settings.nav.iter().filter(|(_, on)| *on).count(), 1);
-        settings.move_page(3, 0);
-        assert_eq!(settings.nav[0].0, "history");
+        settings.move_page(2, 0);
+        assert_eq!(settings.nav[0].0, "schedule");
     }
 
     #[test]

@@ -170,6 +170,9 @@ pub struct Library {
     /// 从媒体库隐藏了的番（海报墙的合并键）。
     #[serde(default)]
     pub hidden: Vec<String>,
+    /// 从首页（继续播放）拿掉的番（继续播放的合并键）；再播放这部番时去掉。
+    #[serde(default)]
+    pub home_hidden: Vec<String>,
 }
 
 impl Library {
@@ -189,6 +192,9 @@ impl Library {
             shot_black: None,
             anime_id: None,
         });
+        // 从首页拿掉过的番，再播放就回来。
+        let show = recent.show().to_string();
+        self.home_hidden.retain(|hidden| *hidden != show);
         self.recents.insert(0, recent);
         // 挤出去的那几个的画面也删掉。
         for dropped in self.recents.drain(MAX_RECENTS.min(self.recents.len())..) {
@@ -204,8 +210,29 @@ impl Library {
         self.recents
             .iter()
             .filter(|recent| seen.insert(recent.show()))
+            .filter(|recent| {
+                !self
+                    .home_hidden
+                    .iter()
+                    .any(|hidden| hidden == recent.show())
+            })
             .take(MAX_WATCHING)
             .collect()
+    }
+
+    /// 把视频 `url` 那部番从首页拿掉（看到哪里不变）。
+    pub fn hide_from_home(&mut self, url: &str) {
+        let Some(show) = self
+            .recents
+            .iter()
+            .find(|recent| recent.url == url)
+            .map(|recent| recent.show().to_string())
+        else {
+            return;
+        };
+        if !self.home_hidden.contains(&show) {
+            self.home_hidden.push(show);
+        }
     }
 
     /// 视频 `url` 是弹弹play 的哪部作品：开始播放时认出来的，没有时看媒体库里归到哪一部。

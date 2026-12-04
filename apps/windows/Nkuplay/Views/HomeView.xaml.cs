@@ -1,104 +1,72 @@
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
+using Microsoft.UI.Xaml.Shapes;
 using Nkuplay.Host;
 using uniffi.nkuplay_protocol;
-using Page = uniffi.nkuplay_protocol.Page;
 
 namespace Nkuplay.Views;
 
-/// <summary>继续播放里的一张卡片。</summary>
-public sealed class RecentCard
-{
-    public required string Url { get; init; }
-    public required string Title { get; init; }
-    /// <summary>“35% · 第11话 魔女克芮丝”。</summary>
-    public required string Note { get; init; }
-    public ImageSource? Picture { get; init; }
-    public Visibility NoPicture => Picture is null ? Visibility.Visible : Visibility.Collapsed;
-    /// <summary>进度条的长度（卡片宽 260）。</summary>
-    public double BarWidth { get; init; }
-}
-
-/// <summary>一张海报：本季新番里的一部作品（点开详情），或媒体库里的一部番。</summary>
-public sealed class PosterCard
-{
-    public required long Id { get; init; }
-    /// <summary>是媒体库海报墙上的一部（按编号打开），否则是弹弹play 的作品编号。</summary>
-    public bool Series { get; init; }
-    public required string Title { get; init; }
-    public ImageSource? Picture { get; init; }
-    /// <summary>播出时间，例如“22:30”；没有时为空。</summary>
-    public string Time { get; init; } = "";
-    public Visibility HasTime => Time == "" ? Visibility.Collapsed : Visibility.Visible;
-}
-
 /// <summary>
-/// 首页：顶上一张大图（继续播放里的番轮着换），下面是继续播放、今天更新、本季新番和媒体库。
-/// 大图在顶栏下面，滚过去以后顶栏换回页面底色（见 <see cref="HeroUnderTitleBarChanged"/>）。
+/// 首页：左边大卡轮播媒体库里的番（剧照打底，右下角一张小海报，左下亚克力底板上是番名、开播日期、话数、类别和简介，
+/// 右上角翻页点）；右边两张卡是最近播放的两部；下面“观看历史”是再往前的最多 8 条（4 列 2 行）。
+/// 没有内容的卡就是一块空的亚克力，什么也不放。
 /// </summary>
 public sealed partial class HomeView : UserControl
 {
-    /// <summary>大图多高；滚过这么多（减去顶栏）就算滚出去了。</summary>
-    private const double HeroHeight = 520;
-    private const double TitleBarHeight = 48;
+    /// <summary>观看历史最多几条：两行铺满。</summary>
+    private const int HistoryShown = 8;
 
     private EngineHost? engine;
-    private MainWindow? window;
     private State? state;
 
     // 上次显示的，变了才重建（状态每秒都会变，图片重新加载会闪）。
-    private Recent[] shownRecents = [];
-    private ShinAnime[] shownToday = [];
-    private ShinAnime[] shownShin = [];
-    private Series[] shownSeries = [];
-    private DayChip[] shownDays = [];
-    private string shownHero = "";
-    private ShinStatus? seenShin;
-    private bool heroOnA = true;
-    private bool heroUnderTitleBar;
+    // 一开始是 null：空卡（“没有内容”的键是空字符串）第一次也要画。
+    private string? shownBig, shownTop, shownBottom, shownHistory;
+    private bool loaded;
 
-    /// <summary>几部番慢慢轮换。</summary>
+    /// <summary>大卡几部番慢慢轮换。</summary>
     private readonly DispatcherTimer rotate = new() { Interval = TimeSpan.FromSeconds(8) };
-
-    /// <summary>顶栏下面现在是不是大图（顶栏要用白字）。</summary>
-    internal event Action<bool>? HeroUnderTitleBarChanged;
 
     public HomeView()
     {
         InitializeComponent();
         rotate.Tick += (_, _) => engine?.Send(new Command.StepHero(1));
-        // 横着的几排：滚轮交给整页往下滚，按住 Shift 才横着滚。
-        foreach (var row in new[] { Recents, Today, Shin, Library })
-        {
-            row.PointerWheelChanged += OnRowWheel;
-        }
         RegisterPropertyChangedCallback(VisibilityProperty, (_, _) => OnShownChanged());
+        // 卡片和条目的颜色是在代码里按主题取的，换主题时重建。
+        ActualThemeChanged += (_, _) =>
+        {
+            shownBig = shownTop = shownBottom = shownHistory = null;
+            if (state is not null)
+            {
+                Update(state);
+            }
+        };
     }
 
     internal void Attach(EngineHost engine, MainWindow window)
     {
         this.engine = engine;
-        this.window = window;
+        _ = window;
     }
 
     internal void Update(State state)
     {
         this.state = state;
-        // 第一次显示首页、或新番列表变了时，准备新番列表和大图：有缓存读缓存，没有才去取。
-        if (Visibility == Visibility.Visible && seenShin != state.Shin)
+        // 第一次显示首页时，准备大卡和最近播放的剧照：有缓存读缓存，没有才去取。
+        if (Visibility == Visibility.Visible && !loaded)
         {
-            seenShin = state.Shin;
-            engine?.Send(new Command.LoadShin());
+            loaded = true;
             engine?.Send(new Command.LoadHome());
         }
-        UpdateHero(state);
-        UpdateRecents(state);
-        UpdateToday(state);
-        UpdateShin(state);
-        UpdateLibrary(state);
-        var rotating = Visibility == Visibility.Visible && state.RecentCount > 1;
+        UpdateBig(state);
+        UpdateRecentCard(TopSlot, state.Recents.ElementAtOrDefault(0), ref shownTop);
+        UpdateRecentCard(BottomSlot, state.Recents.ElementAtOrDefault(1), ref shownBottom);
+        UpdateHistory(state);
+        var rotating = Visibility == Visibility.Visible && state.HeroDots.Length > 1;
         if (rotating && !rotate.IsEnabled)
         {
             rotate.Start();
@@ -117,7 +85,6 @@ public sealed partial class HomeView : UserControl
             Scroller.ChangeView(null, 0, null, true);
             if (state is not null)
             {
-                seenShin = null;
                 Update(state);
             }
         }
@@ -125,111 +92,453 @@ public sealed partial class HomeView : UserControl
         {
             rotate.Stop();
         }
-        TellTitleBar();
     }
 
-    // ——大图——
+    // ——左边大卡——
 
-    private void UpdateHero(State state)
+    /// <summary>
+    /// 大卡 880×440、圆角 12：剧照打底（没有剧照用海报）；左下一块亚克力底板（离边 24、宽 600），上面番名 30 号、
+    /// “开播日期 · N 话 · 类别”、两行简介；右下角 120×170 的小海报（白描边、投影）；右上角翻页点。点开进详情页。
+    /// </summary>
+    private void UpdateBig(State state)
     {
-        var shown = state.Hero.FirstOrDefault();
-        Hero.Visibility = shown is null ? Visibility.Collapsed : Visibility.Visible;
-        Sections.Padding = new Thickness(0, shown is null ? 84 : 450, 0, 56);
-        if (shown is null)
+        var show = state.Hero.FirstOrDefault();
+        var key = show is null
+            ? ""
+            : string.Join("|", show.SeriesId, show.Title, show.Still.Url, show.Poster.Url, show.Premiere, show.EpisodeCount,
+                show.Kind, show.Summary, string.Join(",", state.HeroDots.Select(dot => dot.On ? "1" : "0")));
+        if (key == shownBig)
         {
-            shownHero = "";
-            TellTitleBar();
             return;
         }
-        HeroTitle.Text = shown.Title;
-        HeroKind.Text = shown.Kind;
-        HeroKindTag.Visibility = shown.Kind == "" ? Visibility.Collapsed : Visibility.Visible;
-        HeroWatched.Text = shown.Episode == "" ? $"看到 {shown.Percent}%" : $"你看到 {shown.Episode} · {shown.Percent}%";
-        HeroPlayText.Text = shown.Part == "" ? "继续" : $"继续 {shown.Part}";
-        HeroDetails.Visibility = shown.AnimeId > 0 ? Visibility.Visible : Visibility.Collapsed;
-        HeroPager.Visibility = state.RecentCount > 1 ? Visibility.Visible : Visibility.Collapsed;
-        HeroBlur.Visibility = shown.HasBackdrop && !shown.Sharp ? Visibility.Visible : Visibility.Collapsed;
-
-        // 换图时淡入淡出：两张轮着用。
-        var picture = shown.HasBackdrop ? shown.Backdrop.Url : "";
-        if (picture != shownHero)
+        shownBig = key;
+        BigSlot.Children.Clear();
+        if (show is null)
         {
-            shownHero = picture;
-            var (next, last) = heroOnA ? (HeroPictureB, HeroPictureA) : (HeroPictureA, HeroPictureB);
-            heroOnA = !heroOnA;
-            next.Source = picture == "" ? null : new BitmapImage(new Uri(picture));
-            next.Opacity = 1;
-            last.Opacity = 0;
+            BigSlot.Children.Add(EmptyCard());
+            return;
         }
 
-        HeroDots.Children.Clear();
-        foreach (var dot in state.HeroDots)
+        var content = new Grid();
+        var backdrop = show.HasStill ? show.Still : show.HasPoster ? show.Poster : null;
+        if (backdrop is not null)
         {
-            HeroDots.Children.Add(new Border
+            content.Children.Add(new Image { Source = new BitmapImage(new Uri(backdrop.Url)), Stretch = Stretch.UniformToFill });
+        }
+
+        // 左下的字：番名、开播日期 · 话数 · 类别、两行简介。
+        var text = new StackPanel();
+        text.Children.Add(new TextBlock
+        {
+            Text = show.Title,
+            FontFamily = new FontFamily("Segoe UI Variable Display"),
+            FontSize = 30,
+            FontWeight = Microsoft.UI.Text.FontWeights.Bold,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            Foreground = Brush("HomeText"),
+        });
+        var meta = string.Join(" · ", new[]
+        {
+            show.Premiere,
+            show.EpisodeCount > 0 ? $"{show.EpisodeCount} 话" : "",
+            show.Kind,
+        }.Where(part => part != ""));
+        if (meta != "")
+        {
+            text.Children.Add(new TextBlock { Text = meta, Margin = new Thickness(0, 6, 0, 0), FontSize = 13, Foreground = Brush("HomeSoft") });
+        }
+        if (show.Summary != "")
+        {
+            text.Children.Add(new TextBlock
             {
-                Width = dot.On ? 22 : 7,
-                Height = 7,
-                CornerRadius = new CornerRadius(3.5),
-                Background = new SolidColorBrush(Microsoft.UI.Colors.White) { Opacity = dot.On ? 1 : 0.6 },
+                Text = show.Summary.Replace("\n", " "),
+                Margin = new Thickness(0, 8, 0, 0),
+                FontSize = 13,
+                LineHeight = 21,
+                LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
+                TextWrapping = TextWrapping.Wrap,
+                MaxLines = 2,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Foreground = Brush("HomeSummary"),
             });
         }
-        TellTitleBar();
+        var panel = Glass(text, 12, new Thickness(22, 18, 22, 20));
+        panel.Width = 600;
+        var placed = Shadows.Under(panel, 16, 4, 0.12f);
+        placed.HorizontalAlignment = HorizontalAlignment.Left;
+        placed.VerticalAlignment = VerticalAlignment.Bottom;
+        placed.Margin = new Thickness(24, 0, 0, 24);
+        content.Children.Add(placed);
+
+        // 右下角的小海报：白描边、投影。
+        if (show.HasPoster)
+        {
+            var poster = new Border
+            {
+                Width = 120,
+                Height = 170,
+                CornerRadius = new CornerRadius(8),
+                BorderThickness = new Thickness(2),
+                BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0xD9, 0xFF, 0xFF, 0xFF)),
+                Background = new ImageBrush { ImageSource = new BitmapImage(new Uri(show.Poster.Url)), Stretch = Stretch.UniformToFill },
+            };
+            var framed = Shadows.Under(poster, 20, 8, 0.35f);
+            framed.HorizontalAlignment = HorizontalAlignment.Right;
+            framed.VerticalAlignment = VerticalAlignment.Bottom;
+            framed.Margin = new Thickness(0, 0, 28, 28);
+            content.Children.Add(framed);
+        }
+
+        // 右上角的翻页点：6×6 的半透明白点，正在显示的那个拉长成 18、全白。点了换到那一部。
+        if (state.HeroDots.Length > 1)
+        {
+            var dots = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 6,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, 24, 28, 0),
+            };
+            foreach (var dot in state.HeroDots)
+            {
+                var id = dot.Id;
+                var mark = new Border
+                {
+                    Width = dot.On ? 18 : 6,
+                    Height = 6,
+                    CornerRadius = new CornerRadius(3),
+                    Background = new SolidColorBrush(dot.On ? Microsoft.UI.Colors.White : Windows.UI.Color.FromArgb(0x80, 0xFF, 0xFF, 0xFF)),
+                };
+                mark.Tapped += (_, e) =>
+                {
+                    e.Handled = true;
+                    engine?.Send(new Command.ShowHero(id));
+                    RestartRotation();
+                };
+                dots.Children.Add(mark);
+            }
+            content.Children.Add(dots);
+        }
+
+        var seriesId = show.SeriesId;
+        BigSlot.Children.Add(Card(content, () => engine?.Send(new Command.OpenSeries(seriesId)), show.Title));
     }
 
-    private void OnScrolled(object? sender, ScrollViewerViewChangedEventArgs e) => TellTitleBar();
+    // ——右边两张卡——
 
-    private void OnRowWheel(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    /// <summary>
+    /// 最近播放的一部：剧照（没有用离开时那一帧）打底；底部一块亚克力底板（离边 12），上面“今天 20:00”（带历史图标）、
+    /// 番名 17 号、“第N话 · 集名 · 看到 32%”；有进度的在底板下沿画一条进度。点了接着播。
+    /// </summary>
+    private void UpdateRecentCard(Grid slot, Recent? recent, ref string? shown)
     {
-        if (e.KeyModifiers.HasFlag(Windows.System.VirtualKeyModifiers.Shift))
+        var key = recent is null
+            ? ""
+            : string.Join("|", recent.Source.Url, recent.Title, recent.Episode, recent.When, recent.Percent, recent.Backdrop.Url, recent.HasBackdrop);
+        if (key == shown)
         {
             return;
         }
-        var delta = e.GetCurrentPoint(this).Properties.MouseWheelDelta;
-        Scroller.ChangeView(null, Scroller.VerticalOffset - delta, null);
-        e.Handled = true;
+        shown = key;
+        slot.Children.Clear();
+        if (recent is null)
+        {
+            slot.Children.Add(EmptyCard());
+            return;
+        }
+
+        var content = new Grid();
+        if (recent.HasBackdrop)
+        {
+            content.Children.Add(new Image { Source = new BitmapImage(new Uri(recent.Backdrop.Url)), Stretch = Stretch.UniformToFill });
+        }
+        var text = new StackPanel();
+        if (recent.When != "")
+        {
+            var when = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            when.Children.Add(new FontIcon { Glyph = "", FontSize = 12, Foreground = Brush("HomeSoft") });
+            when.Children.Add(new TextBlock { Text = recent.When, FontSize = 12, Foreground = Brush("HomeSoft") });
+            text.Children.Add(when);
+        }
+        text.Children.Add(new TextBlock
+        {
+            Text = recent.Title,
+            Margin = new Thickness(0, 3, 0, 0),
+            FontSize = 17,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            Foreground = Brush("HomeText"),
+        });
+        var note = Note(recent, withName: true);
+        if (recent.Percent > 0 && !recent.Finished)
+        {
+            note += $" · 看到 {recent.Percent}%";
+        }
+        text.Children.Add(new TextBlock
+        {
+            Text = note,
+            Margin = new Thickness(0, 2, 0, 0),
+            FontSize = 12,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            Foreground = Brush("HomeSoft"),
+        });
+        var inner = new Grid();
+        inner.Children.Add(new Border { Padding = new Thickness(14, 10, 14, 10), Child = text });
+        // 有进度的在底板下沿画一条 3 高的进度（底板的圆角会把两头切圆）。
+        if (recent.Percent > 0 && !recent.Finished)
+        {
+            inner.Children.Add(Progress(recent.Percent / 100.0, 3, 0, VerticalAlignment.Bottom));
+        }
+        var panel = Glass(inner, 10, new Thickness(0));
+        var placed = Shadows.Under(panel, 16, 4, 0.12f);
+        placed.VerticalAlignment = VerticalAlignment.Bottom;
+        placed.Margin = new Thickness(12);
+        content.Children.Add(placed);
+
+        var source = recent.Source;
+        slot.Children.Add(Card(content, () => engine?.Send(new Command.OpenFile(source)), recent.Title));
     }
 
-    /// <summary>大图还在顶栏下面吗：要有大图，而且没有滚出去。</summary>
-    private void TellTitleBar()
+    // ——观看历史——
+
+    /// <summary>
+    /// 最近播放的第 3 部起，最多 8 条：竖海报 84×118（看了一部分底边有进度，看完的右下角有勾）、番名（最多两行）、
+    /// “第N话 · 今天 19:40”。指针停上去整条浅灰底，右边出现“⋯”：标记为看完、删除（只从首页拿掉）。
+    /// </summary>
+    private void UpdateHistory(State state)
     {
-        var under = Visibility == Visibility.Visible
-            && Hero.Visibility == Visibility.Visible
-            && Scroller.VerticalOffset < HeroHeight - TitleBarHeight - 72;
-        if (under != heroUnderTitleBar)
+        var items = state.Recents.Skip(2).Take(HistoryShown).ToList();
+        var key = string.Join("#", items.Select(recent => string.Join("|", recent.Id, recent.Source.Url, recent.Title, recent.Episode,
+            recent.When, recent.Percent, recent.Finished, recent.Poster.Url, recent.Shot.Url)));
+        if (key == shownHistory)
         {
-            heroUnderTitleBar = under;
-            HeroUnderTitleBarChanged?.Invoke(under);
+            return;
+        }
+        shownHistory = key;
+        History.Children.Clear();
+        History.RowDefinitions.Clear();
+        for (var row = 0; row < (items.Count + 3) / 4; row++)
+        {
+            History.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        }
+        for (var i = 0; i < items.Count; i++)
+        {
+            var item = HistoryItem(items[i]);
+            Grid.SetRow(item, i / 4);
+            Grid.SetColumn(item, i % 4);
+            History.Children.Add(item);
         }
     }
 
-    internal bool HeroUnderTitleBar => heroUnderTitleBar;
-
-    private Recent? HeroShown => state?.Hero.FirstOrDefault();
-
-    private void OnHeroPlay(object sender, RoutedEventArgs e)
+    private FrameworkElement HistoryItem(Recent recent)
     {
-        if (HeroShown is { } shown)
+        var picture = recent.HasPoster ? recent.Poster : recent.HasShot ? recent.Shot : null;
+        var poster = new Grid { Width = 84, Height = 118, CornerRadius = new CornerRadius(8), Background = Brush("HomeCardEmpty") };
+        if (picture is not null)
         {
-            engine?.Send(new Command.OpenFile(shown.Source));
+            poster.Children.Add(new Image { Source = new BitmapImage(new Uri(picture.Url)), Stretch = Stretch.UniformToFill });
         }
+        if (recent.Finished)
+        {
+            // 看完了：右下角一个深色圆底的勾。
+            poster.Children.Add(new Border
+            {
+                Width = 20,
+                Height = 20,
+                CornerRadius = new CornerRadius(10),
+                Margin = new Thickness(0, 0, 5, 5),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x8C, 0, 0, 0)),
+                Child = new FontIcon { Glyph = "", FontSize = 9, Foreground = new SolidColorBrush(Microsoft.UI.Colors.White) },
+            });
+        }
+        else if (recent.Percent > 0)
+        {
+            // 看了一部分：海报底边离边 6 的一条细进度。
+            var bar = Progress(recent.Percent / 100.0, 3, 1.5, VerticalAlignment.Bottom);
+            bar.Margin = new Thickness(6, 0, 6, 6);
+            ((Grid)bar).Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x80, 0xFF, 0xFF, 0xFF));
+            poster.Children.Add(bar);
+        }
+        poster.Children.Add(new Border { CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(0.5), BorderBrush = Brush("HomeCardRim") });
+        var framed = Shadows.Under(new Border { Width = 84, Height = 118, CornerRadius = new CornerRadius(8), Background = Brush("HomeCardEmpty") }, 12, 4, 0.1f);
+        framed.Children.Add(poster);
+
+        var text = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
+        text.Children.Add(new TextBlock
+        {
+            Text = recent.Title,
+            FontSize = 14,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            LineHeight = 19,
+            LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
+            TextWrapping = TextWrapping.Wrap,
+            MaxLines = 2,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            Foreground = Brush("HomeText"),
+        });
+        var note = Note(recent, withName: false);
+        if (recent.When != "")
+        {
+            note += $" · {recent.When}";
+        }
+        text.Children.Add(new TextBlock { Text = note, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = Brush("HomeSub") });
+
+        // 右边的“⋯”：指针停在这一条上才出现。
+        var more = new Button
+        {
+            Width = 30,
+            Height = 30,
+            Padding = new Thickness(0),
+            CornerRadius = new CornerRadius(15),
+            BorderThickness = new Thickness(0),
+            Background = Brush("HomeMore"),
+            VerticalAlignment = VerticalAlignment.Center,
+            Content = new FontIcon { Glyph = "", FontSize = 13 },
+            Opacity = 0,
+        };
+        AutomationProperties.SetName(more, "更多");
+        var id = recent.Id;
+        var menu = new MenuFlyout
+        {
+            Placement = FlyoutPlacementMode.BottomEdgeAlignedRight,
+            MenuFlyoutPresenterStyle = (Style)Resources["HomeMenu"],
+        };
+        var finish = new MenuFlyoutItem
+        {
+            Text = "标记为看完",
+            Style = (Style)Resources["HomeMenuItem"],
+            Icon = new FontIcon { Glyph = "" },
+            IsEnabled = !recent.Finished,
+        };
+        finish.Click += (_, _) => engine?.Send(new Command.FinishRecent(id));
+        var remove = new MenuFlyoutItem
+        {
+            Text = "删除",
+            Style = (Style)Resources["HomeMenuItem"],
+            Icon = new FontIcon { Glyph = "", Foreground = Brush("HomeDanger") },
+            Foreground = Brush("HomeDanger"),
+        };
+        remove.Click += (_, _) => engine?.Send(new Command.HideRecent(id));
+        menu.Items.Add(finish);
+        menu.Items.Add(new MenuFlyoutSeparator { Padding = new Thickness(4, 5, 4, 5) });
+        menu.Items.Add(remove);
+        more.Flyout = menu;
+
+        var row = new Grid { ColumnSpacing = 14 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(text, 1);
+        Grid.SetColumn(more, 2);
+        row.Children.Add(framed);
+        row.Children.Add(text);
+        row.Children.Add(more);
+
+        // 整条：往外扩 8，指针停上去浅灰底、圆角 12；菜单开着时也保持。点了接着播。
+        var item = new Border
+        {
+            Margin = new Thickness(-8),
+            Padding = new Thickness(8),
+            CornerRadius = new CornerRadius(12),
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            Child = row,
+        };
+        var menuOpen = false;
+        void Hover(bool on)
+        {
+            item.Background = on ? Brush("HomeHover") : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            more.Opacity = on ? 1 : 0;
+        }
+        item.PointerEntered += (_, _) => Hover(true);
+        item.PointerExited += (_, _) => Hover(menuOpen);
+        menu.Opened += (_, _) => menuOpen = true;
+        menu.Closed += (_, _) =>
+        {
+            menuOpen = false;
+            Hover(false);
+        };
+        var source = recent.Source;
+        item.Tapped += (_, e) =>
+        {
+            if (e.OriginalSource is DependencyObject origin && IsInside(origin, more))
+            {
+                return;
+            }
+            engine?.Send(new Command.OpenFile(source));
+        };
+        AutomationProperties.SetName(item, recent.Title);
+        return item;
     }
 
-    private void OnHeroDetails(object sender, RoutedEventArgs e)
+    // ——共用——
+
+    /// <summary>“第N话 · 集名”（集名只在 <paramref name="withName"/> 时加），没认出的是“本地文件”。</summary>
+    private static string Note(Recent recent, bool withName)
     {
-        if (HeroShown is { AnimeId: > 0 } shown)
+        if (recent.Part == "")
         {
-            engine?.Send(new Command.OpenAnime(shown.AnimeId));
+            return recent.Episode == "" ? "本地文件" : recent.Episode;
         }
+        var name = recent.Episode.StartsWith(recent.Part) ? recent.Episode[recent.Part.Length..].Trim() : "";
+        return withName && name != "" ? $"{recent.Part} · {name}" : recent.Part;
     }
 
-    private void OnHeroPrevious(object sender, RoutedEventArgs e) => StepHero(-1);
-
-    private void OnHeroNext(object sender, RoutedEventArgs e) => StepHero(1);
-
-    /// <summary>点过箭头也接着从那一部往后换：重新计时。</summary>
-    private void StepHero(long step)
+    /// <summary>一条进度：灰槽里一段强调色，<paramref name="fraction"/> 是 0 到 1。</summary>
+    private FrameworkElement Progress(double fraction, double height, double radius, VerticalAlignment align)
     {
-        engine?.Send(new Command.StepHero(step));
+        fraction = Math.Clamp(fraction, 0, 1);
+        var bar = new Grid
+        {
+            Height = height,
+            VerticalAlignment = align,
+            CornerRadius = new CornerRadius(radius),
+            Background = Brush("HomeTrack"),
+        };
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(fraction, GridUnitType.Star) });
+        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1 - fraction, GridUnitType.Star) });
+        bar.Children.Add(new Border { Background = Brush("HomeBar"), CornerRadius = new CornerRadius(radius) });
+        return bar;
+    }
+
+    /// <summary>一块亚克力底板：调淡的浅色亚克力，一圈 35% 的白边，圆角 <paramref name="radius"/>。</summary>
+    private Border Glass(UIElement child, double radius, Thickness padding) => new()
+    {
+        CornerRadius = new CornerRadius(radius),
+        Padding = padding,
+        BorderThickness = new Thickness(1),
+        BorderBrush = Brush("HomeGlassRim"),
+        Background = Brush("HomeGlass"),
+        Child = child,
+    };
+
+    /// <summary>一张卡：圆角 12，一圈半像素细边，下面一层柔和的投影；点了做 <paramref name="open"/>。</summary>
+    private FrameworkElement Card(Grid content, Action open, string name)
+    {
+        content.Children.Add(new Border { CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(0.5), BorderBrush = Brush("HomeCardRim") });
+        var card = new Border { CornerRadius = new CornerRadius(12), Background = Brush("HomeCardEmpty"), Child = content };
+        card.Tapped += (_, _) => open();
+        AutomationProperties.SetName(card, name);
+        return Shadows.Under(card, 20, 8, ActualTheme == ElementTheme.Dark ? 0.4f : 0.12f);
+    }
+
+    /// <summary>没有内容的卡：一块空的亚克力，一圈淡边、很淡的投影，什么也不放。</summary>
+    private FrameworkElement EmptyCard()
+    {
+        var card = new Border
+        {
+            CornerRadius = new CornerRadius(12),
+            BorderThickness = new Thickness(1),
+            BorderBrush = Brush("HomeEmptyRim"),
+            Background = Brush("HomeGlass"),
+        };
+        return Shadows.Under(card, 16, 4, 0.06f);
+    }
+
+    private void RestartRotation()
+    {
         if (rotate.IsEnabled)
         {
             rotate.Stop();
@@ -237,160 +546,25 @@ public sealed partial class HomeView : UserControl
         }
     }
 
-    // ——几排卡片——
-
-    private void UpdateRecents(State state)
+    private static bool IsInside(DependencyObject element, DependencyObject container)
     {
-        RecentsEmpty.Visibility = state.Recents.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        RecentsScroller.Visibility = state.Recents.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-        if (state.Recents.SequenceEqual(shownRecents))
+        for (var at = element; at is not null; at = VisualTreeHelper.GetParent(at))
         {
-            return;
-        }
-        shownRecents = state.Recents;
-        Recents.ItemsSource = state.Recents.Select(recent => new RecentCard
-        {
-            Url = recent.Source.Url,
-            Title = recent.Title,
-            Note = recent.Episode == "" ? $"{recent.Percent}%" : $"{recent.Percent}% · {recent.Episode}",
-            Picture = Picture(recent.HasShot ? recent.Shot : recent.HasPoster ? recent.Poster : null),
-            BarWidth = 260 * recent.Bar,
-        }).ToList();
-    }
-
-    private void UpdateToday(State state)
-    {
-        TodaySection.Visibility = state.TodayCount > 0 ? Visibility.Visible : Visibility.Collapsed;
-        TodayNote.Text = $"{Labels.Of(state.TodayDay)} · {state.TodayCount} 部";
-        if (state.Today.SequenceEqual(shownToday))
-        {
-            return;
-        }
-        shownToday = state.Today;
-        Today.ItemsSource = state.Today.Select(Poster).ToList();
-    }
-
-    private void UpdateShin(State state)
-    {
-        ShinSeason.Text = state.ShinYear == "" ? "" : $"{state.ShinYear} 年 {state.ShinMonth} 月";
-        ShinRefresh.Visibility = state.ShinOutdated || state.ShinError != "" ? Visibility.Visible : Visibility.Collapsed;
-        ShinRefresh.IsEnabled = state.Shin != ShinStatus.Loading;
-
-        if (!state.ShinDays.SequenceEqual(shownDays))
-        {
-            shownDays = state.ShinDays;
-            ShinDays.Children.Clear();
-            foreach (var chip in state.ShinDays)
+            if (at == container)
             {
-                var day = new Microsoft.UI.Xaml.Controls.Primitives.ToggleButton
-                {
-                    Content = Labels.Of(chip.Day),
-                    IsChecked = chip.On,
-                    Style = (Style)Application.Current.Resources["NavPill"],
-                };
-                day.Click += (_, _) => engine?.Send(new Command.ShowDay(chip.Day));
-                ShinDays.Children.Add(day);
+                return true;
             }
         }
-
-        // 提示：过期、取失败、没有凭证、这一天没有。
-        var message = state.Shin switch
-        {
-            ShinStatus.Unavailable => "这个版本没有弹弹play 的凭证，取不到新番列表。",
-            ShinStatus.Failed => $"没能取到新番列表：{state.ShinError}。稍后可以点刷新再试。",
-            ShinStatus.Loaded when state.ShinCount == 0 => "这一天没有更新的新番。",
-            _ when state.ShinOutdated => "这是之前一季的列表，点刷新获取本季的。",
-            _ => "",
-        };
-        ShinMessage.Text = message;
-        ShinMessage.Visibility = message == "" ? Visibility.Collapsed : Visibility.Visible;
-
-        var loading = state.Shin is ShinStatus.Loading or ShinStatus.NotLoaded;
-        var shelf = state.Shin == ShinStatus.Loaded && state.ShinCount > 0 || loading;
-        ShinScroller.Visibility = shelf ? Visibility.Visible : Visibility.Collapsed;
-        if (loading)
-        {
-            // 还在取：八张骨架图。
-            shownShin = [];
-            Shin.ItemTemplate = (DataTemplate)Resources["SkeletonTemplate"];
-            Shin.ItemsSource = Enumerable.Range(0, 8).Select(i => new PosterCard { Id = i, Title = "" }).ToList();
-            return;
-        }
-        if (state.ShinShown.SequenceEqual(shownShin) && Shin.ItemTemplate == Resources["PosterTemplate"])
-        {
-            return;
-        }
-        shownShin = state.ShinShown;
-        Shin.ItemTemplate = (DataTemplate)Resources["PosterTemplate"];
-        Shin.ItemsSource = state.ShinShown.Select(Poster).ToList();
+        return false;
     }
 
-    private void UpdateLibrary(State state)
-    {
-        LibraryScroller.Visibility = state.SeriesCount > 0 ? Visibility.Visible : Visibility.Collapsed;
-        LibraryEmpty.Visibility = state.SeriesCount > 0 ? Visibility.Collapsed : Visibility.Visible;
-        if (state.Series.SequenceEqual(shownSeries))
-        {
-            return;
-        }
-        shownSeries = state.Series;
-        Library.ItemsSource = state.Series.Select(show => new PosterCard
-        {
-            Id = show.Id,
-            Series = true,
-            Title = show.Title,
-            Picture = Picture(show.HasPoster ? show.Poster : null),
-        }).ToList();
-    }
-
-    private static PosterCard Poster(ShinAnime anime) => new()
-    {
-        Id = anime.Id,
-        Title = anime.Title,
-        Picture = Picture(anime.HasPoster ? anime.Poster : null),
-        Time = anime.Time,
-    };
+    /// <summary>这一页主题字典里的颜色（按现在的深浅色）。</summary>
+    private Brush Brush(string key) =>
+        Resources.ThemeDictionaries.TryGetValue(ActualTheme == ElementTheme.Dark ? "Default" : "Light", out var theme)
+        && ((ResourceDictionary)theme).TryGetValue(key, out var value)
+            ? (Brush)value
+            : (Brush)Application.Current.Resources[key];
 
     internal static ImageSource? Picture(MediaSource? source) =>
         source is null || source.Url == "" ? null : new BitmapImage(new Uri(source.Url));
-
-    // ——点击——
-
-    private void OnRecent(object sender, RoutedEventArgs e)
-    {
-        if (sender is FrameworkElement { Tag: string url })
-        {
-            engine?.Send(new Command.OpenFile(new MediaSource(url)));
-        }
-    }
-
-    private void OnPoster(object sender, RoutedEventArgs e)
-    {
-        if (sender is FrameworkElement { Tag: PosterCard card })
-        {
-            engine?.Send(card.Series ? new Command.OpenSeries(card.Id) : new Command.OpenAnime(card.Id));
-        }
-    }
-
-    private void OnRefreshShin(object sender, RoutedEventArgs e) => engine?.Send(new Command.RefreshShin());
-
-    private async void OnOpen(object sender, RoutedEventArgs e)
-    {
-        if (window is not null)
-        {
-            await window.PickAndOpenAsync();
-        }
-    }
-
-    private async void OnAddFolder(object sender, RoutedEventArgs e)
-    {
-        if (window is not null)
-        {
-            await window.PickAndAddFolderAsync();
-        }
-    }
-
-    private void OnGoSchedule(object sender, RoutedEventArgs e) => window?.Navigate(Page.Schedule);
-
-    private void OnGoLibrary(object sender, RoutedEventArgs e) => window?.Navigate(Page.Library);
 }

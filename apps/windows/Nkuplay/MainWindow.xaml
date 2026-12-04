@@ -17,7 +17,7 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- 首页从窗口最上面开始：大图在标题栏下面。 -->
+        <!-- 首页从窗口最上面开始：底色铺到标题栏下面，内容从标题栏下面开始。 -->
         <views:HomeView x:Name="Home" Grid.Row="0" Grid.RowSpan="2" />
         <!-- 新番时间表也从窗口最上面开始：海报墙垫在标题栏下面。 -->
         <views:ScheduleView x:Name="SchedulePage" Grid.Row="0" Grid.RowSpan="2" Visibility="Collapsed" />
@@ -29,34 +29,6 @@
             <TextBlock x:Name="NotYet" Visibility="Collapsed" Text="这一页还没做到 Windows 版里" Opacity="0.6"
                        HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="16" />
         </Grid>
-
-        <!-- 标题栏后面垫的：压在大图上时是一层往下渐隐的暗色，托住白字；首页滚上来的内容时是页面底色。 -->
-        <Border x:Name="TitleShade" Grid.Row="0" Grid.RowSpan="2" Height="72" VerticalAlignment="Top"
-                IsHitTestVisible="False" Opacity="0">
-            <Border.OpacityTransition>
-                <ScalarTransition Duration="0:0:0.2" />
-            </Border.OpacityTransition>
-            <Border.Background>
-                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                    <GradientStop Color="{ThemeResource SolidBackgroundFillColorBase}" Offset="0" />
-                    <GradientStop Color="{ThemeResource SolidBackgroundFillColorBase}" Offset="0.66" />
-                    <GradientStop Color="Transparent" Offset="1" />
-                </LinearGradientBrush>
-            </Border.Background>
-        </Border>
-        <!-- 跨两行：只放在第 0 行会被切成 48 高，渐隐到一半断掉，下沿一条硬边，整条看着发灰。 -->
-        <Border x:Name="TitleHeroShade" Grid.Row="0" Grid.RowSpan="2" Height="60" VerticalAlignment="Top"
-                IsHitTestVisible="False" Opacity="0">
-            <Border.OpacityTransition>
-                <ScalarTransition Duration="0:0:0.2" />
-            </Border.OpacityTransition>
-            <Border.Background>
-                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                    <GradientStop Color="#8C000000" Offset="0" />
-                    <GradientStop Color="#00000000" Offset="1" />
-                </LinearGradientBrush>
-            </Border.Background>
-        </Border>
 
         <!-- 标题栏：左边“Nkuplay”和页面胶囊，中间空着的地方可以拖动窗口，右边设置，再右边是系统的窗口按钮。 -->
         <Grid x:Name="TitleBar" Grid.Row="0">

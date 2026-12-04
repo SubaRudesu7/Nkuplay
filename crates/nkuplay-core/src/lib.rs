@@ -24,10 +24,11 @@ use nkuplay_dandanplay::{Comment, CommentMode};
 use nkuplay_mpv::{DanmakuComment, DanmakuMode};
 use nkuplay_protocol::{
     AfterEnd, Amount, Appearance, Aspect, Backdrop, BarStay, CommandError, DanmakuFont,
-    DanmakuStatus, DayChip, DetailComment, DetailEpisode, DetailFact, DetailGroup, DetailScore,
-    DetailTag, Effect, Fill, Folder, HeroDot, HoldRate, HomeMark, KeyAction, LibraryFilter,
-    LibrarySort, Link, MediaSource, Page, PlayPhase, Playback, Recent, Schedule, ScheduleRow,
-    Section, SeekStep, Series, ShinAnime, ShinStatus, SkipMode, State, Toggle, Upscale, Weekday,
+    DanmakuStatus, DayChip, DetailComment, DetailEpisode, DetailFact, DetailGroup, DetailScoreRow,
+    DetailScoreSite, DetailTag, Effect, Fill, Folder, HeroDot, HoldRate, HomeMark, KeyAction,
+    LibraryFilter, LibrarySort, Link, MediaSource, Page, PlayPhase, Playback, Recent, Schedule,
+    ScheduleRow, Section, SeekStep, Series, ShinAnime, ShinStatus, SkipMode, State, Toggle,
+    Upscale, Weekday,
 };
 use shin::Season;
 use std::collections::{HashMap, HashSet};
@@ -89,8 +90,6 @@ struct Detail {
     group: details::Group,
     /// 剧集条该滚到哪一行（行号从 1 开始）。
     strip_at: i64,
-    /// 评论展开着。
-    comments_expanded: bool,
     /// 背景的剧照，正在显示第 `still_at` 张。
     stills: Vec<PathBuf>,
     still_at: usize,
@@ -106,9 +105,6 @@ struct Detail {
 fn stills_key(tv: i64, season: u32, episode: u32) -> String {
     format!("{tv}-{season}-{episode}")
 }
-
-/// 收起时显示几条评论（2×2）。
-const FEW_COMMENTS: usize = 4;
 
 /// 视频地址的一个短哈希（FNV-1a），给它的画面文件起名。
 fn url_hash(url: &str) -> u64 {
@@ -591,8 +587,6 @@ impl NkuplayEngine {
                 detail_started: false,
                 detail_resume_fraction: 0.0,
                 detail_comments: Vec::new(),
-                detail_comments_more: false,
-                detail_comments_expanded: false,
                 detail_comment_count: 0,
                 detail_comment_source: String::new(),
                 detail_scores: Vec::new(),
@@ -1132,7 +1126,6 @@ impl NkuplayEngine {
             error: String::new(),
             group: details::Group::Main,
             strip_at: 0,
-            comments_expanded: false,
             stills: Vec::new(),
             still_at: 0,
             stills_for: None,
@@ -1415,26 +1408,14 @@ impl NkuplayEngine {
             .iter()
             .filter(|comment| !comment.text.trim().is_empty())
             .collect();
-        let shown = if detail.comments_expanded {
-            written.len()
-        } else {
-            FEW_COMMENTS
-        };
-        state.detail_comments_expanded = detail.comments_expanded;
-        state.detail_comments_more = !detail.comments_expanded && written.len() > FEW_COMMENTS;
         state.detail_comments = written
             .into_iter()
-            .take(shown)
             .enumerate()
             .map(|(at, comment)| DetailComment {
                 id: at as i64 + 1,
                 user: comment.user_name.clone(),
                 score: comment.rating.clamp(0, 10),
-                text: comment
-                    .text
-                    .split_whitespace()
-                    .collect::<Vec<_>>()
-                    .join(" "),
+                text: details::comment_text(&comment.text),
             })
             .collect();
         state.detail_comment_count = comments.map_or(0, |comments| comments.count);
@@ -1442,18 +1423,25 @@ impl NkuplayEngine {
             .and_then(|comments| comments.comments.first())
             .map(|comment| comment.source.clone())
             .unwrap_or_default();
-        state.detail_scores = found
-            .map_or(&[][..], |found| &found.rating_details[..])
-            .iter()
-            // 0 分是那个站还没有评分，不显示。
-            .filter(|(_, value)| *value > 0.0)
-            .enumerate()
-            .map(|(at, (site, value))| DetailScore {
-                id: at as i64 + 1,
-                site: site.clone(),
-                score: details::score(*value),
-            })
-            .collect();
+        state.detail_scores =
+            details::score_sites(found.map_or(&[][..], |found| &found.rating_details[..]))
+                .into_iter()
+                .enumerate()
+                .map(|(at, (site, rows))| DetailScoreSite {
+                    id: at as i64 + 1,
+                    site,
+                    rows: rows
+                        .into_iter()
+                        .enumerate()
+                        .map(|(at, (label, value))| DetailScoreRow {
+                            id: at as i64 + 1,
+                            label,
+                            value,
+                            text: details::score(value),
+                        })
+                        .collect(),
+                })
+                .collect();
         state.detail_facts = found
             .map(|found| details::facts(found, 9))
             .unwrap_or_default()
@@ -1509,7 +1497,6 @@ impl NkuplayEngine {
         state.detail_can_resume = false;
         state.detail_resume = no_source();
         state.detail_comments.clear();
-        state.detail_comments_more = false;
         state.detail_scores.clear();
         state.detail_facts.clear();
     }
@@ -2062,14 +2049,6 @@ impl nkuplay_protocol::Commands for NkuplayEngine {
             .forget(rows.iter().filter_map(|row| row.url.as_deref()));
         self.want_images(true);
         self.save_library();
-        Ok(())
-    }
-
-    fn toggle_comments(&mut self) -> Result<(), CommandError> {
-        if let Some(detail) = self.detail.as_mut() {
-            detail.comments_expanded = !detail.comments_expanded;
-        }
-        self.publish_detail();
         Ok(())
     }
 
@@ -3042,13 +3021,13 @@ mod tests {
         assert_eq!(state.detail_native_title, "さよならララ");
         assert_eq!(state.detail_episode_count, 3);
         assert_eq!(state.detail_comments[0].score, 5);
-        // 假弹弹play 只给一条评论，没有可展开的。
-        assert!(!state.detail_comments_more);
         assert_eq!(state.detail_comment_count, 20);
         assert_eq!(state.detail_comment_source, "Bangumi");
         // 没有评分（0 分）的站不显示。
         assert_eq!(state.detail_scores.len(), 1);
-        assert_eq!(state.detail_scores[0].score, "6.4");
+        assert_eq!(state.detail_scores[0].site, "Bangumi");
+        assert_eq!(state.detail_scores[0].rows[0].label, "");
+        assert_eq!(state.detail_scores[0].rows[0].text, "6.4");
         assert_eq!(state.detail_facts[0].key, "中文名");
         // 没有剧照时背景是海报，虚化显示。
         assert_eq!(state.detail_backdrop.len(), 1);
@@ -3214,25 +3193,14 @@ mod tests {
     }
 
     #[test]
-    fn four_comments_show_until_the_rest_of_the_page_is_expanded() {
+    fn the_whole_first_page_of_comments_is_shown() {
         let mut engine = engine_with_details(details::tests::FakeApi {
             comment_count: 7,
             ..details::tests::FakeApi::lara()
         });
         engine.open_anime(18643).unwrap();
         engine.wake();
-        assert_eq!(engine.state.detail_comments.len(), 4);
-        assert!(engine.state.detail_comments_more);
-        engine.toggle_comments().unwrap();
         assert_eq!(engine.state.detail_comments.len(), 7);
-        assert!(!engine.state.detail_comments_more);
-        assert!(engine.state.detail_comments_expanded);
-        engine.toggle_comments().unwrap();
-        assert_eq!(engine.state.detail_comments.len(), 4);
-        // 换一部番重新从收起开始。
-        engine.toggle_comments().unwrap();
-        engine.open_anime(18643).unwrap();
-        assert!(!engine.state.detail_comments_expanded);
     }
 
     #[test]

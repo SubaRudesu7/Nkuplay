@@ -55,7 +55,9 @@
                 <SolidColorBrush x:Key="InfoText" Color="#FF333333" />
                 <SolidColorBrush x:Key="InfoValue" Color="#FF444444" />
                 <SolidColorBrush x:Key="InfoMuted" Color="#FF777777" />
+                <SolidColorBrush x:Key="InfoSoft" Color="#FF666666" />
                 <SolidColorBrush x:Key="InfoCount" Color="#FF888888" />
+                <SolidColorBrush x:Key="InfoScore" Color="#FFD4502B" />
                 <SolidColorBrush x:Key="InfoOnBack" Color="#FF1B1B1B" />
                 <SolidColorBrush x:Key="InfoOnFore" Color="#FFFFFFFF" />
             </ResourceDictionary>
@@ -70,7 +72,9 @@
                 <SolidColorBrush x:Key="InfoText" Color="#FFDDDDDD" />
                 <SolidColorBrush x:Key="InfoValue" Color="#FFCCCCCC" />
                 <SolidColorBrush x:Key="InfoMuted" Color="#FF999999" />
+                <SolidColorBrush x:Key="InfoSoft" Color="#FFAAAAAA" />
                 <SolidColorBrush x:Key="InfoCount" Color="#FF999999" />
+                <SolidColorBrush x:Key="InfoScore" Color="#FFE8714F" />
                 <SolidColorBrush x:Key="InfoOnBack" Color="#FFFFFFFF" />
                 <SolidColorBrush x:Key="InfoOnFore" Color="#FF1B1B1B" />
             </ResourceDictionary>
@@ -227,8 +231,8 @@
             </Grid>
         </ScrollViewer>
 
-        <!-- 资料对话框（定稿 design/details-page/info-1.png）：背后压一层暗色，中间一块 880×620 的浅色调淡亚克力。
-             左边分页：简介、评论、评分；右边是这一页。 -->
+        <!-- 资料对话框（定稿 design/details-page/info-1/2/3.png）：背后压一层暗色，中间一块 880×620 的浅色调淡亚克力。
+             左边分页：简介、评论、评分；右边上面是标题和关闭，下面是这一页（内容多时在这一块里滚动）。 -->
         <Grid x:Name="InfoLayer" Visibility="Collapsed">
             <Border Background="#33000000" Tapped="OnInfoMask" />
             <Grid Width="880" Height="620" CornerRadius="16" Background="{ThemeResource GlassLight}"
@@ -240,17 +244,23 @@
                 <Border BorderBrush="{ThemeResource InfoRule}" BorderThickness="0,0,1,0">
                     <StackPanel x:Name="InfoTabs" Padding="12,22,12,22" Spacing="4" />
                 </Border>
-                <Grid Grid.Column="1" Background="{ThemeResource InfoBody}">
-                    <ScrollViewer VerticalScrollBarVisibility="Auto">
-                        <StackPanel Padding="28,22,28,22">
-                            <Grid Margin="0,0,0,6">
-                                <TextBlock Text="简介" FontSize="18" FontWeight="Bold" VerticalAlignment="Center"
-                                           Foreground="{ThemeResource InfoStrong}" />
-                                <Button Width="30" Height="30" Padding="0" CornerRadius="15" HorizontalAlignment="Right"
-                                        Background="Transparent" BorderThickness="0" Click="OnInfoClose" ToolTipService.ToolTip="关闭">
-                                    <FontIcon Glyph="&#xE8BB;" FontSize="11" />
-                                </Button>
-                            </Grid>
+                <Grid Grid.Column="1" Padding="28,22,14,22" Background="{ThemeResource InfoBody}">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <!-- 标题，评论页后面跟着来源（例如 Bangumi）。 -->
+                    <Grid Margin="0,0,14,6">
+                        <TextBlock VerticalAlignment="Center" Foreground="{ThemeResource InfoStrong}">
+                            <Run x:Name="InfoHead" Text="简介" FontSize="18" FontWeight="Bold" /><Run x:Name="InfoHeadGap" Text="" FontSize="16" /><Run x:Name="InfoHeadNote" Text="" FontSize="13" Foreground="{ThemeResource InfoCount}" />
+                        </TextBlock>
+                        <Button Width="30" Height="30" Padding="0" CornerRadius="15" HorizontalAlignment="Right"
+                                Background="Transparent" BorderThickness="0" Click="OnInfoClose" ToolTipService.ToolTip="关闭">
+                            <FontIcon Glyph="&#xE8BB;" FontSize="11" />
+                        </Button>
+                    </Grid>
+                    <ScrollViewer x:Name="IntroPage" Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                        <StackPanel Padding="0,0,14,0">
                             <Grid Margin="0,10,0,0" ColumnSpacing="24">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="160" />
@@ -278,6 +288,22 @@
                                     </Grid.ColumnDefinitions>
                                 </Grid>
                             </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                    <!-- 评论页（info-2）：一条一条往下排，名字、打分、全文。 -->
+                    <ScrollViewer x:Name="CommentsPage" Grid.Row="1" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
+                        <StackPanel x:Name="InfoComments" Padding="0,0,14,0" />
+                    </ScrollViewer>
+                    <!-- 评分页（info-3）：大字综合分，下面各站按网站分组，每项一根条。 -->
+                    <ScrollViewer x:Name="ScoresPage" Grid.Row="1" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
+                        <StackPanel Padding="0,0,14,0">
+                            <StackPanel x:Name="InfoTotal" Orientation="Horizontal" Spacing="10" Padding="0,8,0,18">
+                                <TextBlock x:Name="InfoTotalValue" FontSize="56" FontWeight="Bold" CharacterSpacing="-36" LineHeight="56"
+                                           LineStackingStrategy="BlockLineHeight" Foreground="{ThemeResource InfoStrong}" />
+                                <!-- 和大字的底边对齐。 -->
+                                <TextBlock Text="综合" FontSize="14" VerticalAlignment="Bottom" Foreground="{ThemeResource InfoSoft}" />
+                            </StackPanel>
+                            <StackPanel x:Name="InfoSites" />
                         </StackPanel>
                     </ScrollViewer>
                 </Grid>

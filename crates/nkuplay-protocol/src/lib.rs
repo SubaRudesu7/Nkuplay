@@ -450,13 +450,23 @@ pub struct DetailComment {
     pub text: String,
 }
 
-/// 一个网站的评分，例如“Bangumi评分”和“6.4”。
+/// 一个网站的评分，例如“弹弹play”，下面“连载中 9.1”“完结后 6.5”几行。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
-pub struct DetailScore {
+pub struct DetailScoreSite {
     pub id: i64,
     pub site: String,
-    pub score: String,
+    pub rows: Vec<DetailScoreRow>,
+}
+
+/// 网站下的一项评分：说明（例如“连载中”；只有一项时可能为空）、0 到 10 的分数和写成一位小数的分数。
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct DetailScoreRow {
+    pub id: i64,
+    pub label: String,
+    pub value: f64,
+    pub text: String,
 }
 
 /// 制作信息的一条，例如“导演”和“小出卓史”。
@@ -953,15 +963,12 @@ pub struct State {
     /// “继续”那一集看到总时长的几分之几，0 到 1。
     pub detail_resume_fraction: f64,
 
-    /// 短评（第一页）、一共多少条、来自哪个网站。
+    /// 短评（第一页全部，保留换行）、一共多少条、来自哪个网站。
     pub detail_comments: Vec<DetailComment>,
-    /// 这一页的评论比显示的多，可以展开；展开着时为假。
-    pub detail_comments_more: bool,
-    /// 评论展开着（显示这一页全部）。
-    pub detail_comments_expanded: bool,
     pub detail_comment_count: i64,
     pub detail_comment_source: String,
-    pub detail_scores: Vec<DetailScore>,
+    /// 各站评分，按网站分组。
+    pub detail_scores: Vec<DetailScoreSite>,
     pub detail_facts: Vec<DetailFact>,
     // ——设置（存在硬盘上）——
     pub appearance: Appearance,
@@ -1167,9 +1174,6 @@ commands! {
 
     /// 忘掉详情页这部番每一集看到哪里。
     ClearProgress => fn clear_progress();
-
-    /// 评论在只显示几条和显示这一页全部之间切换。
-    ToggleComments => fn toggle_comments();
 
     /// 背景换下一张剧照；固定着的就固定在换到的那一张上。
     NextBackdrop => fn next_backdrop();

@@ -425,6 +425,55 @@ pub fn score(value: f64) -> String {
     format!("{value:.1}")
 }
 
+/// 各站评分按网站分组：弹弹play、Bangumi、AniDB 依次排，名字去掉站名和“评分”就是这一行的说明
+/// （“弹弹play连载中评分”是弹弹play 的“连载中”；“Bangumi评分”只有一项，说明为空）。
+/// 认不出的站各自一组。0 分是那个站还没有评分，不算；一项都没有的站不列。
+pub fn score_sites(details: &[(String, f64)]) -> Vec<(String, Vec<(String, f64)>)> {
+    const SITES: [(&str, &str); 3] = [
+        ("弹弹play", "弹弹play"),
+        ("Bangumi", "bangumi"),
+        ("AniDB", "anidb"),
+    ];
+    let rated: Vec<_> = details.iter().filter(|(_, value)| *value > 0.0).collect();
+    let label = |rest: &str| rest.replace("评分", "").trim().to_string();
+    let mut sites: Vec<(String, Vec<(String, f64)>)> = SITES
+        .iter()
+        .map(|(site, key)| {
+            let rows = rated
+                .iter()
+                .filter_map(|(name, value)| {
+                    // 站名不分大小写（“Anidb”），说明照原样。
+                    let rest = name
+                        .to_lowercase()
+                        .starts_with(key)
+                        .then(|| name.get(key.len()..))??;
+                    Some((label(rest), *value))
+                })
+                .collect();
+            (site.to_string(), rows)
+        })
+        .filter(|(_, rows): &(String, Vec<_>)| !rows.is_empty())
+        .collect();
+    for (name, value) in rated {
+        let lower = name.to_lowercase();
+        if !SITES.iter().any(|(_, key)| lower.starts_with(key)) {
+            sites.push((label(name), vec![(String::new(), *value)]));
+        }
+    }
+    sites
+}
+
+/// 短评的文字：保留换行（`\r\n` 算一个），每行里连续的空白并成一个空格，去掉开头结尾的空行。
+pub fn comment_text(text: &str) -> String {
+    text.replace("\r\n", "\n")
+        .split('\n')
+        .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim_matches('\n')
+        .to_string()
+}
+
 /// 作品在 TMDB 上的剧集编号和第几季：从 `onlineDatabases` 里 TMDB 的链接
 /// （`https://www.themoviedb.org/tv/295071`，可能带 `/season/2`）读出来；没写季时是第一季。
 pub fn tmdb(details: &BangumiDetails) -> Option<(i64, u32)> {
@@ -553,6 +602,42 @@ pub(crate) mod tests {
             duration_ms: 1_000,
             at,
         }
+    }
+
+    #[test]
+    fn scores_are_grouped_by_site() {
+        let details = [
+            ("弹弹play连载中评分", 9.11),
+            ("弹弹play完结后评分", 6.52),
+            ("Bangumi评分", 6.4),
+            ("Anidb连载中评分", 6.91),
+            ("Anidb完结后评分", 6.84),
+            ("Anidb评论员评分", 6.94),
+            ("某站评分", 7.0),
+            ("Anidb永久评分", 0.0),
+        ]
+        .map(|(name, value)| (name.to_string(), value));
+        let sites = score_sites(&details);
+        let names: Vec<_> = sites
+            .iter()
+            .map(|(site, rows)| (site.as_str(), rows.len()))
+            .collect();
+        assert_eq!(
+            names,
+            [("弹弹play", 2), ("Bangumi", 1), ("AniDB", 3), ("某站", 1)]
+        );
+        assert_eq!(sites[0].1[0], ("连载中".to_string(), 9.11));
+        assert_eq!(sites[1].1[0].0, "");
+        assert_eq!(sites[2].1[2].0, "评论员");
+        assert!(score_sites(&[("Bangumi评分".into(), 0.0)]).is_empty());
+    }
+
+    #[test]
+    fn comments_keep_their_line_breaks() {
+        assert_eq!(
+            comment_text("\r\n5-\r\n将爱的  温热\r\n\r\n结尾 \n"),
+            "5-\n将爱的 温热\n\n结尾"
+        );
     }
 
     #[test]

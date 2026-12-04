@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Nkuplay.Host;
@@ -48,6 +49,9 @@ public sealed partial class DetailsView : UserControl
     private bool backdropOnA = true;
     /// <summary>资料对话框开着。</summary>
     private bool infoOpen;
+    /// <summary>资料对话框正在看哪一页：0 简介、1 评论、2 评分。</summary>
+    private int infoPage;
+    private State? infoState;
     private readonly DispatcherTimer rotate = new() { Interval = TimeSpan.FromSeconds(8) };
     /// <summary>上次照着建的内容：状态每秒都会变，没变的部分不重建。</summary>
     private string shownOverview = "", shownTags = "", shownGroups = "", shownInfo = "";
@@ -383,6 +387,11 @@ public sealed partial class DetailsView : UserControl
     private void ShowInfo(bool open)
     {
         infoOpen = open;
+        if (open)
+        {
+            // 每次打开都从简介页开始。
+            ShowInfoPage(0);
+        }
         InfoLayer.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
         // 开着时“资料”圆钮是黑底白图标。
         InfoButton.Background = open ? Brush("InfoOnBack") : null;
@@ -409,11 +418,15 @@ public sealed partial class DetailsView : UserControl
     private void UpdateInfo(State state)
     {
         var info = string.Join("|", state.DetailTitle, state.DetailNativeTitle, state.DetailSummary, state.DetailPoster.Url,
-            state.DetailCommentCount, string.Join("#", state.DetailFacts.Select(f => f.Key + "=" + f.Value)));
+            state.DetailCommentCount, state.DetailCommentSource, state.DetailRatingText,
+            string.Join("#", state.DetailFacts.Select(f => f.Key + "=" + f.Value)),
+            string.Join("#", state.DetailComments.Select(c => $"{c.User}={c.Score}={c.Text}")),
+            string.Join("#", state.DetailScores.Select(s => s.Site + "=" + string.Join(",", s.Rows.Select(r => r.Label + r.Text)))));
         if (!Changed(ref shownInfo, info))
         {
             return;
         }
+        infoState = state;
         InfoTitle.Text = state.DetailTitle;
         InfoNative.Text = state.DetailNativeTitle;
         InfoNative.Visibility = state.DetailNativeTitle == "" ? Visibility.Collapsed : Visibility.Visible;
@@ -427,16 +440,34 @@ public sealed partial class DetailsView : UserControl
             InfoPosterCell.Children.Insert(0, host);
             Shadows.Drop(host, InfoPoster, 18, 6, 0.2f);
         }
-        UpdateTabs(state);
         UpdateFacts(state);
+        UpdateComments(state);
+        UpdateScores(state);
+        ShowInfoPage(infoPage);
     }
 
-    /// <summary>左边的分页。评论、评分两页还没有定稿，先只放着。</summary>
-    private void UpdateTabs(State state)
+    /// <summary>换到第几页：左边分页、右边标题（评论页后面跟着来源）和内容跟着换。</summary>
+    private void ShowInfoPage(int page)
+    {
+        infoPage = page;
+        IntroPage.Visibility = page == 0 ? Visibility.Visible : Visibility.Collapsed;
+        CommentsPage.Visibility = page == 1 ? Visibility.Visible : Visibility.Collapsed;
+        ScoresPage.Visibility = page == 2 ? Visibility.Visible : Visibility.Collapsed;
+        InfoHead.Text = page switch { 1 => "评论", 2 => "评分", _ => "简介" };
+        var note = page == 1 ? infoState?.DetailCommentSource ?? "" : "";
+        // 来源和标题之间隔 8 像素：16 号字的半角空格（en space）。
+        InfoHeadGap.Text = note == "" ? "" : " ";
+        InfoHeadNote.Text = note;
+        UpdateTabs();
+    }
+
+    /// <summary>左边的分页，点哪页看哪页。</summary>
+    private void UpdateTabs()
     {
         InfoTabs.Children.Clear();
-        void Add(string label, string count, bool on)
+        void Add(string label, string count, int page)
         {
+            var on = page == infoPage;
             var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
             row.Children.Add(new TextBlock
             {
@@ -454,14 +485,132 @@ public sealed partial class DetailsView : UserControl
                 Height = 36,
                 Padding = new Thickness(14, 0, 14, 0),
                 CornerRadius = new CornerRadius(18),
-                Background = on ? Brush("InfoTabOn") : null,
+                // 没选中的也要有透明底，才点得到。
+                Background = on ? Brush("InfoTabOn") : new SolidColorBrush(Microsoft.UI.Colors.Transparent),
                 Child = row,
             };
+            tab.Tapped += (_, _) => ShowInfoPage(page);
             InfoTabs.Children.Add(on ? Shadows.Under(tab, 3, 1, 0.08f) : tab);
         }
-        Add("简介", "", true);
-        Add("评论", state.DetailCommentCount > 0 ? $"{state.DetailCommentCount}" : "", false);
-        Add("评分", "", false);
+        var comments = infoState?.DetailCommentCount ?? 0;
+        Add("简介", "", 0);
+        Add("评论", comments > 0 ? $"{comments}" : "", 1);
+        Add("评分", "", 2);
+    }
+
+    /// <summary>评论页：名字和打分（没打分的不写）一行，下面全文；条与条之间一条淡线。</summary>
+    private void UpdateComments(State state)
+    {
+        InfoComments.Children.Clear();
+        foreach (var comment in state.DetailComments)
+        {
+            var who = new Grid();
+            who.Children.Add(new TextBlock
+            {
+                Text = comment.User,
+                FontSize = 14,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                Foreground = Brush("InfoStrong"),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Margin = new Thickness(0, 0, 60, 0),
+            });
+            if (comment.Score > 0)
+            {
+                var score = new TextBlock { HorizontalAlignment = HorizontalAlignment.Right };
+                score.Inlines.Add(new Run
+                {
+                    Text = $"{comment.Score}",
+                    FontSize = 14,
+                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                    Foreground = Brush("InfoScore"),
+                });
+                score.Inlines.Add(new Run { Text = " / 10", FontSize = 11.5, Foreground = Brush("InfoCount") });
+                who.Children.Add(score);
+            }
+            var item = new StackPanel
+            {
+                Padding = new Thickness(0, 12, 0, 12),
+                BorderBrush = Brush("InfoRule"),
+                BorderThickness = new Thickness(0, InfoComments.Children.Count == 0 ? 0 : 1, 0, 0),
+            };
+            item.Children.Add(who);
+            item.Children.Add(new TextBlock
+            {
+                // 行高 22 的行框已经把字往下放了，和名字之间不再加边距（效果图是 6 像素加 1.7 倍行高）。
+                Text = comment.Text,
+                FontSize = 13,
+                LineHeight = 22,
+                LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
+                TextWrapping = TextWrapping.Wrap,
+                Foreground = Brush("InfoValue"),
+            });
+            InfoComments.Children.Add(item);
+        }
+    }
+
+    /// <summary>评分页：综合分（没有就不写），下面各站一组，每项说明、一根条（满 10 分是整根）和分数。</summary>
+    private void UpdateScores(State state)
+    {
+        InfoTotalValue.Text = state.DetailRating > 0 ? state.DetailRatingText : "";
+        InfoTotal.Visibility = state.DetailRating > 0 ? Visibility.Visible : Visibility.Collapsed;
+        InfoSites.Children.Clear();
+        foreach (var site in state.DetailScores)
+        {
+            var group = new StackPanel
+            {
+                Padding = new Thickness(0, 14, 0, 4),
+                BorderBrush = Brush("InfoRule"),
+                BorderThickness = new Thickness(0, 1, 0, 0),
+            };
+            group.Children.Add(new TextBlock
+            {
+                Text = site.Site,
+                FontSize = 14,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                Foreground = Brush("InfoStrong"),
+                Margin = new Thickness(0, 0, 0, 6),
+            });
+            foreach (var score in site.Rows)
+            {
+                var row = new Grid { ColumnSpacing = 16, Padding = new Thickness(0, 6, 0, 6) };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(72) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(32) });
+                row.Children.Add(new TextBlock
+                {
+                    Text = score.Label,
+                    FontSize = 13,
+                    Foreground = Brush("InfoValue"),
+                    VerticalAlignment = VerticalAlignment.Center,
+                });
+                var value = Math.Clamp(score.Value, 0, 10);
+                var bar = new Grid
+                {
+                    Height = 6,
+                    CornerRadius = new CornerRadius(3),
+                    Background = Brush("InfoRule"),
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+                bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(value, GridUnitType.Star) });
+                bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10 - value, GridUnitType.Star) });
+                bar.Children.Add(new Border { CornerRadius = new CornerRadius(3), Background = Brush("InfoScore") });
+                Grid.SetColumn(bar, 1);
+                row.Children.Add(bar);
+                var text = new TextBlock
+                {
+                    Text = score.Text,
+                    FontSize = 15,
+                    FontWeight = Microsoft.UI.Text.FontWeights.Bold,
+                    Foreground = Brush("InfoStrong"),
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+                Grid.SetColumn(text, 2);
+                row.Children.Add(text);
+                group.Children.Add(row);
+            }
+            InfoSites.Children.Add(group);
+        }
     }
 
     /// <summary>制作信息：短的两列排，长的各占一整行；每项下面一条淡线。</summary>

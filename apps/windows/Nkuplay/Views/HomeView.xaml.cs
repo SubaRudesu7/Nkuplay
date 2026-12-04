@@ -390,8 +390,6 @@ public sealed partial class HomeView : UserControl
         }
     }
 
-    private void OnGoHistory(object sender, RoutedEventArgs e) => window?.Navigate(Page.History);
-
     private void OnGoSchedule(object sender, RoutedEventArgs e) => window?.Navigate(Page.Schedule);
 
     private void OnGoLibrary(object sender, RoutedEventArgs e) => window?.Navigate(Page.Library);

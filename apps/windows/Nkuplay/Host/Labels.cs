@@ -10,7 +10,6 @@ internal static class Labels
         Page.Home => "首页",
         Page.Library => "媒体库",
         Page.Schedule => "新番时间表",
-        Page.History => "观看历史",
         _ => page.ToString(),
     };
 

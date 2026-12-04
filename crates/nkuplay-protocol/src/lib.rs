@@ -503,7 +503,6 @@ choice! {
         Home => ("Home", "首页"),
         Library => ("Library", "媒体库"),
         Schedule => ("Schedule", "新番时间表"),
-        History => ("History", "观看历史"),
     }
 }
 

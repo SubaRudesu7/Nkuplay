@@ -149,7 +149,6 @@
                                     <TextBlock Text="打开文件" />
                                 </StackPanel>
                             </Button>
-                            <HyperlinkButton Content="观看历史 ›" Style="{StaticResource LinkButton}" Click="OnGoHistory" />
                         </StackPanel>
                     </Grid>
                     <TextBlock x:Name="RecentsEmpty" Margin="56,0" Style="{StaticResource SectionNote}"

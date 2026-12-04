@@ -108,7 +108,7 @@ public sealed partial class PlayerView : UserControl
         RegisterPropertyChangedCallback(VisibilityProperty, (_, _) => OnShownChanged());
         PanelView.CloseRequested += ClosePanel;
         // 面板不要高过画面：上面留出顶栏，下面在底栏上面。
-        Root.SizeChanged += (_, _) => PanelView.MaxHeight = Math.Max(200, Root.ActualHeight - 112 - 64);
+        Root.SizeChanged += (_, _) => PanelView.MaxHeight = Math.Max(200, Root.ActualHeight - 132 - 64);
     }
 
     /// <summary>拖动窗口用的区域：顶栏空着的地方。</summary>

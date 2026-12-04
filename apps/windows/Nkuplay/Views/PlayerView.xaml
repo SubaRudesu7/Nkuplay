@@ -129,7 +129,7 @@
         </Border>
 
         <!-- 右下角的面板：弹幕、字幕、画面、播放、选集、信息。 -->
-        <views:PlayerPanel x:Name="PanelView" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,24,112"
+        <views:PlayerPanel x:Name="PanelView" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,24,132"
                            Visibility="Collapsed" PointerEntered="OnBarEntered" PointerExited="OnBarExited" />
 
         <!-- 按住长按快进时，画面中间偏上提示一下。 -->

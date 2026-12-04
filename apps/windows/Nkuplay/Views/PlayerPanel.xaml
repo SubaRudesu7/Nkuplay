@@ -4,11 +4,35 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
+    <!-- 面板用调淡的亚克力（定稿 design/player/fx-danmaku.png）：浅色底约 rgba(243,243,243,.66)，
+         里面的卡片 62% 的白，胶囊槽 6% 的黑，按钮 70% 的白。这里盖掉 App.xaml 里那几个样式用的系统颜色，
+         只在面板里生效（设置页照旧）。深色是同样做法的深底。 -->
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <AcrylicBrush x:Key="PanelGlass" TintColor="#FFF3F3F3" TintOpacity="0" TintLuminosityOpacity="0.66" FallbackColor="#F2F3F3F3" />
+                    <SolidColorBrush x:Key="PanelRim" Color="#80FFFFFF" />
+                    <SolidColorBrush x:Key="CardBackgroundFillColorDefaultBrush" Color="#9EFFFFFF" />
+                    <SolidColorBrush x:Key="CardStrokeColorDefaultBrush" Color="#0D000000" />
+                    <SolidColorBrush x:Key="ControlAltFillColorQuarternaryBrush" Color="#0F000000" />
+                    <SolidColorBrush x:Key="ButtonBackground" Color="#B3FFFFFF" />
+                    <SolidColorBrush x:Key="ToggleButtonBackgroundChecked" Color="#FFFFFFFF" />
+                    <SolidColorBrush x:Key="ToggleButtonBorderBrushChecked" Color="#0F000000" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Default">
+                    <AcrylicBrush x:Key="PanelGlass" TintColor="#FF1C1C1C" TintOpacity="0" TintLuminosityOpacity="0.66" FallbackColor="#F21C1C1C" />
+                    <SolidColorBrush x:Key="PanelRim" Color="#1AFFFFFF" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+        </ResourceDictionary>
+    </UserControl.Resources>
+
     <!-- 播放页右下角的面板：顶上几页（弹幕、字幕、画面、播放、选集、信息），下面一张卡片。
+         固定 380×450，各页一样大，内容多的在卡片里滚动。
          弹幕页下面的“弹幕列表”“来源”“屏蔽词”是下一层，顶上换成返回和标题。颜色跟随系统。 -->
-    <Border x:Name="Frame" Width="440" CornerRadius="8" BorderThickness="1"
-            Background="{ThemeResource SolidBackgroundFillColorBaseBrush}"
-            BorderBrush="{ThemeResource SurfaceStrokeColorFlyoutBrush}">
+    <Border x:Name="Frame" Width="380" Height="450" CornerRadius="14" BorderThickness="1"
+            Background="{ThemeResource PanelGlass}" BorderBrush="{ThemeResource PanelRim}">
         <Grid>
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />

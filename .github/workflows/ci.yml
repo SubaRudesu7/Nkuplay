@@ -28,7 +28,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # 版本和组件按 rust-toolchain.toml 装。
       - name: 装 Rust 工具链
@@ -48,7 +48,7 @@ jobs:
       # C# 绑定的生成器另装，按版本缓存，不用每次都编。
       - name: 取缓存的 uniffi-bindgen-cs
         id: bindgen-cs
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/uniffi-bindgen-cs
           key: uniffi-bindgen-cs-${{ env.UNIFFI_BINDGEN_CS }}
@@ -64,14 +64,14 @@ jobs:
       - name: 生成绑定
         run: ./scripts/bindings.ps1
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
 
       - name: Python 冒烟测试
         run: python -I -X utf8 crates/nkuplay-ffi/tests/smoke.py target/bindings/python
 
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: "10.0.x"
 
@@ -81,7 +81,7 @@ jobs:
 
       # 写界面时可以直接下载这一份，不用在本机生成。
       - name: 上传绑定
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: bindings
           path: |

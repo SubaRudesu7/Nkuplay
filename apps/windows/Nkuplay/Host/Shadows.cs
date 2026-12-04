@@ -35,7 +35,11 @@ internal static class Shadows
         ElementCompositionPreview.SetElementChildVisual(host, visual);
     }
 
-    /// <summary>把 <paramref name="target"/> 包进一格，下面垫着它的投影。</summary>
+    /// <summary>
+    /// 把 <paramref name="target"/> 包进一格，下面垫着它的投影。
+    /// 带圆角的块（胶囊、圆角海报）按矩形投影会在圆角外露出方角的灰影，
+    /// 所以把它的底色挪到一个一样大的圆角矩形上，投影按这个圆角矩形的形状画。
+    /// </summary>
     public static Grid Under(FrameworkElement target, float blur, float offsetY, float opacity)
     {
         var host = new Border
@@ -45,8 +49,27 @@ internal static class Shadows
             HorizontalAlignment = target.HorizontalAlignment,
             VerticalAlignment = target.VerticalAlignment,
         };
-        var cell = new Grid { Children = { host, target } };
-        Drop(host, target, blur, offsetY, opacity);
+        var cell = new Grid { Children = { host } };
+        UIElement shape = target;
+        if (target is Border { Background: { } fill } box && box.CornerRadius.TopLeft > 0)
+        {
+            var round = new Rectangle
+            {
+                Width = target.Width,
+                Height = target.Height,
+                HorizontalAlignment = target.HorizontalAlignment,
+                VerticalAlignment = target.VerticalAlignment,
+                RadiusX = box.CornerRadius.TopLeft,
+                RadiusY = box.CornerRadius.TopLeft,
+                Fill = fill,
+            };
+            // 底色留一层透明，块照样点得到。
+            box.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Colors.Transparent);
+            cell.Children.Add(round);
+            shape = round;
+        }
+        cell.Children.Add(target);
+        Drop(host, shape, blur, offsetY, opacity);
         return cell;
     }
 }

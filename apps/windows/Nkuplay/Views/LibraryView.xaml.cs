@@ -1,7 +1,9 @@
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Shapes;
 using Nkuplay.Host;
 using uniffi.nkuplay_protocol;
 
@@ -25,32 +27,57 @@ public sealed class SeriesCard
     public string ResumeText { get; init; } = "";
 }
 
-/// <summary>媒体库页：只有海报墙。左上筛选，右上刷新、“⋯”、添加文件夹。</summary>
+/// <summary>媒体库页：只有海报墙。顶上正中筛选，右边刷新、“⋯”、添加文件夹。</summary>
 public sealed partial class LibraryView : UserControl
 {
     private static readonly LibraryFilter[] FilterOrder =
         [LibraryFilter.All, LibraryFilter.Watching, LibraryFilter.Unwatched, LibraryFilter.Finished];
+    private static readonly LibrarySort[] SortOrder = [LibrarySort.Added, LibrarySort.Name, LibrarySort.Watched];
+
+    /// <summary>海报墙：6 列，列间 28（左右各留 72 在 XAML 里）；海报宽高比 0.707；海报下面的字（两行标题和一行集数）占 70。</summary>
+    private const int Columns = 6;
+    private const double ColumnGap = 28, PosterRatio = 0.707, TextHeight = 70;
 
     private EngineHost? engine;
     private MainWindow? window;
+    private State? state;
     private Series[] shownSeries = [];
     private bool shownSkeleton;
     private Folder[] shownFolders = [];
+    /// <summary>海报墙一格的宽（按窗口宽度算）。</summary>
+    private double cardWidth = 190;
+    /// <summary>右键菜单开着的那张海报外面的框。</summary>
+    private Border? openRing;
 
     public LibraryView()
     {
         InitializeComponent();
-        foreach (var sort in new[] { LibrarySort.Added, LibrarySort.Name, LibrarySort.Watched })
+        // 每格定死宽度：不然长标题按一整行量出来比格子宽，排版会少排一列。
+        Wall.ElementPrepared += (_, e) => ((FrameworkElement)e.Element).Width = cardWidth;
+        // 格子被回收给别的番用时，右键时的框不能跟过去。
+        Wall.ElementClearing += (_, e) =>
         {
-            var button = new ToggleButton
+            if (e.Element is Grid card && card.Children.OfType<Border>().LastOrDefault(b => !b.IsHitTestVisible) is { } ring)
             {
-                Content = Labels.Of(sort),
-                Style = (Style)Application.Current.Resources["NavPill"],
-                Tag = sort,
-            };
-            button.Click += (_, _) => engine?.Send(new Command.SetLibrarySort(sort));
-            Sorts.Children.Add(button);
-        }
+                ring.Visibility = Visibility.Collapsed;
+            }
+        };
+        // 整页的字色（#1d1d1f，深色是白）：写在页面根上时还取不到页面自己的资源，所以在这里设。
+        Foreground = Brush("LibText");
+        // 分段控件、排序和文件夹的颜色是在代码里按主题取的，换主题时重建。
+        ActualThemeChanged += (_, _) =>
+        {
+            Foreground = Brush("LibText");
+            Filters.Children.Clear();
+            Sorts.Children.Clear();
+            shownFolders = [];
+            // 海报的投影深浅也跟着主题，整墙重建。
+            shownSeries = [];
+            if (state is not null)
+            {
+                Update(state);
+            }
+        };
     }
 
     internal void Attach(EngineHost engine, MainWindow window)
@@ -61,11 +88,9 @@ public sealed partial class LibraryView : UserControl
 
     internal void Update(State state)
     {
+        this.state = state;
         UpdateFilters(state);
-        foreach (var sort in Sorts.Children.OfType<ToggleButton>())
-        {
-            sort.IsChecked = (LibrarySort)sort.Tag == state.LibrarySort;
-        }
+        UpdateSorts(state);
         Refresh.IsEnabled = !state.LibraryScanning;
         UpdateFolders(state);
 
@@ -85,7 +110,7 @@ public sealed partial class LibraryView : UserControl
                 shownSkeleton = true;
                 shownSeries = [];
                 Wall.ItemTemplate = (DataTemplate)Resources["SkeletonTemplate"];
-                Wall.ItemsSource = Enumerable.Range(0, 8).Select(i => new SeriesCard { Id = i, Title = "" }).ToList();
+                Wall.ItemsSource = Enumerable.Range(0, Columns).Select(i => new SeriesCard { Id = i, Title = "" }).ToList();
             }
             return;
         }
@@ -110,21 +135,20 @@ public sealed partial class LibraryView : UserControl
         }).ToList();
     }
 
-    /// <summary>全部、在看、没看、看完，后面是数量；选中的是浅色胶囊。</summary>
+    // ——顶上的分段控件——
+
+    /// <summary>
+    /// 全部、在看、没看、看完，后面灰字是数量；每段最少 96 宽。选中的一段下面垫一块白色（深色是灰色）、带阴影的圆角块，
+    /// 字加粗。分段本身没有底色。
+    /// </summary>
     private void UpdateFilters(State state)
     {
-        if (Filters.Children.Count == 0)
+        var at = Array.IndexOf(FilterOrder, state.LibraryFilter);
+        var thumb = Segments(Filters, FilterOrder.Length, 7, 8, 3, ActualTheme == ElementTheme.Dark ? 0.3f : 0.12f);
+        Grid.SetColumn(thumb, Math.Max(at, 0));
+        for (var i = 0; i < FilterOrder.Length; i++)
         {
-            foreach (var filter in FilterOrder)
-            {
-                var button = new ToggleButton { Style = (Style)Application.Current.Resources["NavPill"], Tag = filter };
-                button.Click += (_, _) => engine?.Send(new Command.SetLibraryFilter(filter));
-                Filters.Children.Add(button);
-            }
-        }
-        foreach (var button in Filters.Children.OfType<ToggleButton>())
-        {
-            var filter = (LibraryFilter)button.Tag;
+            var filter = FilterOrder[i];
             var count = filter switch
             {
                 LibraryFilter.Watching => state.CountWatching,
@@ -132,12 +156,102 @@ public sealed partial class LibraryView : UserControl
                 LibraryFilter.Finished => state.CountFinished,
                 _ => state.CountAll,
             };
-            button.Content = $"{Labels.Of(filter)}  {count}";
-            button.IsChecked = filter == state.LibraryFilter;
+            var button = Filters.Children.OfType<Button>().First(b => Grid.GetColumn(b) == i);
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, HorizontalAlignment = HorizontalAlignment.Center };
+            row.Children.Add(new TextBlock
+            {
+                Text = Labels.Of(filter),
+                FontSize = 13,
+                FontWeight = i == at ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
+            });
+            row.Children.Add(new TextBlock { Text = $"{count}", FontSize = 13, Foreground = Brush("LibCount") });
+            button.Content = row;
+            AutomationProperties.SetName(button, Labels.Of(filter));
         }
     }
 
-    /// <summary>“⋯”里加入的文件夹：名字、视频数（扫描时是“正在扫描…”），可以移除。</summary>
+    /// <summary>“⋯”里的排序：灰槽里三格平分，选中的一格白底、一点投影、字加粗。</summary>
+    private void UpdateSorts(State state)
+    {
+        var at = Array.IndexOf(SortOrder, state.LibrarySort);
+        var thumb = Segments(Sorts, SortOrder.Length, 4, 2, 1, ActualTheme == ElementTheme.Dark ? 0.3f : 0.12f);
+        Grid.SetColumn(thumb, Math.Max(at, 0));
+        for (var i = 0; i < SortOrder.Length; i++)
+        {
+            var button = Sorts.Children.OfType<Button>().First(b => Grid.GetColumn(b) == i);
+            button.Content = new TextBlock
+            {
+                Text = Labels.Of(SortOrder[i]),
+                FontSize = 12,
+                FontWeight = i == at ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
+            };
+        }
+    }
+
+    /// <summary>
+    /// 第一次用时在 <paramref name="grid"/> 里摆好 <paramref name="count"/> 段按钮和垫在选中段下面的圆角块，返回那块
+    /// （调用方把它挪到选中的那一列）。
+    /// </summary>
+    private FrameworkElement Segments(Grid grid, int count, double radius, float blur, float offsetY, float opacity)
+    {
+        if (grid.Children.Count > 0)
+        {
+            return (FrameworkElement)grid.Children[0];
+        }
+        var filters = grid == Filters;
+        if (filters)
+        {
+            grid.ColumnDefinitions.Clear();
+            for (var i = 0; i < count; i++)
+            {
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            }
+        }
+        var block = new Border
+        {
+            CornerRadius = new CornerRadius(radius),
+            Background = Brush(filters ? "LibSegOn" : "LibSortOn"),
+            BorderBrush = Brush("LibSegRim"),
+            BorderThickness = new Thickness(filters ? 0.5 : 0),
+        };
+        var thumb = Shadows.Under(block, blur, offsetY, opacity);
+        grid.Children.Add(thumb);
+        var clear = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        for (var i = 0; i < count; i++)
+        {
+            var at = i;
+            var button = new Button
+            {
+                Background = clear,
+                BorderThickness = new Thickness(0),
+                CornerRadius = new CornerRadius(radius),
+                Padding = filters ? new Thickness(14, 6, 14, 6) : new Thickness(0, 5, 0, 5),
+                MinWidth = filters ? 96 : 0,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Center,
+                Foreground = Brush("LibText"),
+            };
+            // 指针停上去、按下都不变底色：选中与否只看下面那块。
+            foreach (var key in new[] { "ButtonBackgroundPointerOver", "ButtonBackgroundPressed" })
+            {
+                button.Resources[key] = clear;
+            }
+            foreach (var key in new[] { "ButtonForegroundPointerOver", "ButtonForegroundPressed" })
+            {
+                button.Resources[key] = Brush("LibText");
+            }
+            button.Click += (_, _) => engine?.Send(filters
+                ? new Command.SetLibraryFilter(FilterOrder[at])
+                : new Command.SetLibrarySort(SortOrder[at]));
+            Grid.SetColumn(button, i);
+            grid.Children.Add(button);
+        }
+        return thumb;
+    }
+
+    // ——“⋯”里的文件夹——
+
+    /// <summary>加入的文件夹：图标、名字（太长省略）、视频数（扫描时是“正在扫描…”），右边一个小 × 移除。</summary>
     private void UpdateFolders(State state)
     {
         NoFolders.Visibility = state.FolderCount == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -151,21 +265,26 @@ public sealed partial class LibraryView : UserControl
         {
             var remove = new Button
             {
-                Content = new FontIcon { Glyph = "", FontSize = 11 },
+                Content = new FontIcon { Glyph = "", FontSize = 10, Foreground = Brush("LibFlyX") },
                 Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
                 BorderThickness = new Thickness(0),
-                Padding = new Thickness(6),
+                Width = 26,
+                Height = 26,
+                Padding = new Thickness(0),
+                CornerRadius = new CornerRadius(5),
                 VerticalAlignment = VerticalAlignment.Center,
             };
             ToolTipService.SetToolTip(remove, "移除");
+            AutomationProperties.SetName(remove, "移除");
             remove.Click += (_, _) => engine?.Send(new Command.RemoveFolder(folder.Id));
-            var row = new Grid { ColumnSpacing = 10 };
+            var row = new Grid { ColumnSpacing = 10, Padding = new Thickness(10, 7, 10, 7) };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var icon = new FontIcon { Glyph = "", FontSize = 16, VerticalAlignment = VerticalAlignment.Center };
             var text = new StackPanel
             {
+                VerticalAlignment = VerticalAlignment.Center,
                 Children =
                 {
                     new TextBlock { Text = folder.Name, FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis },
@@ -173,7 +292,7 @@ public sealed partial class LibraryView : UserControl
                     {
                         Text = folder.Scanning ? "正在扫描…" : $"{folder.Videos} 个视频",
                         FontSize = 12,
-                        Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+                        Foreground = Brush("LibFlyNote"),
                     },
                 },
             };
@@ -185,6 +304,119 @@ public sealed partial class LibraryView : UserControl
             Folders.Children.Add(row);
         }
     }
+
+    // ——海报墙——
+
+    /// <summary>6 列：按海报墙的实际宽度（滚动条会占掉一点）算出格宽，格高是海报高加下面的字。</summary>
+    private void OnWallSized(object sender, SizeChangedEventArgs e)
+    {
+        var width = (e.NewSize.Width - (Columns - 1) * ColumnGap) / Columns;
+        if (width <= 0 || Math.Abs(width - 0.5 - cardWidth) < 0.1)
+        {
+            return;
+        }
+        // 少半个像素，免得正好卡边时掉成 5 列。
+        cardWidth = width - 0.5;
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(Wall); i++)
+        {
+            if (VisualTreeHelper.GetChild(Wall, i) is FrameworkElement card)
+            {
+                card.Width = cardWidth;
+            }
+        }
+        // 换一个新的排版：旧的会记着第一次量到的格子大小，改了最小格宽也不按新的排。
+        // 不用“铺满”：铺满时 WinUI 的排版会少排一列（1280 宽、190 的格子只排 5 列）。格宽已经按 6 列算好了。
+        Wall.Layout = new UniformGridLayout
+        {
+            MinItemWidth = cardWidth,
+            MinItemHeight = cardWidth / PosterRatio + TextHeight,
+            MinColumnSpacing = ColumnGap,
+            MinRowSpacing = 34,
+            ItemsStretch = UniformGridLayoutItemsStretch.None,
+        };
+    }
+
+    /// <summary>一格的宽变了：海报、投影层、圆角矩形和框的高都按 0.707 的宽高比重算（框比海报四周各大 5）。</summary>
+    private void OnCardSized(object sender, SizeChangedEventArgs e)
+    {
+        if (sender is not Grid card || e.NewSize.Width <= 0 || e.PreviousSize.Width == e.NewSize.Width)
+        {
+            return;
+        }
+        var height = e.NewSize.Width / PosterRatio;
+        foreach (var child in card.Children.OfType<FrameworkElement>())
+        {
+            switch (child)
+            {
+                case Button { Content: StackPanel { Children: [Grid picture, ..] } }:
+                    picture.Height = height;
+                    break;
+                case Border { IsHitTestVisible: false } ring:
+                    ring.Height = height + 10;
+                    break;
+                case Button:
+                    break;
+                default:
+                    child.Height = height;
+                    child.VerticalAlignment = VerticalAlignment.Top;
+                    break;
+            }
+        }
+    }
+
+    /// <summary>骨架的海报也按 0.707 的宽高比。</summary>
+    private void OnSkeletonSized(object sender, SizeChangedEventArgs e)
+    {
+        if (sender is FrameworkElement picture && e.NewSize.Width > 0 && e.PreviousSize.Width != e.NewSize.Width)
+        {
+            picture.Height = e.NewSize.Width / PosterRatio;
+        }
+    }
+
+    /// <summary>
+    /// 海报下面垫一层柔和的投影（向下 8、模糊 20，浅色 12%、深色 40%），按圆角 12 的形状：
+    /// 第一次显示时在这一格最下面加一个投影层和一块同样大小的圆角矩形。
+    /// </summary>
+    private void OnCardLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Grid card || card.Children.OfType<Rectangle>().Any())
+        {
+            return;
+        }
+        var height = card.ActualWidth > 0 ? card.ActualWidth / PosterRatio : double.NaN;
+        var host = new Border { VerticalAlignment = VerticalAlignment.Top, Height = height };
+        var round = new Rectangle { RadiusX = 12, RadiusY = 12, Fill = Brush("LibPosterEmpty"), VerticalAlignment = VerticalAlignment.Top, Height = height };
+        card.Children.Insert(0, round);
+        card.Children.Insert(0, host);
+        Shadows.Drop(host, round, 20, 8, ActualTheme == ElementTheme.Dark ? 0.4f : 0.12f);
+    }
+
+    /// <summary>右键菜单打开时，那张海报外面一圈强调色的框（离海报 3、粗 2）；关掉时去掉。</summary>
+    private void OnMenuOpening(object sender, object e)
+    {
+        if (sender is FlyoutBase { Target: Button { Parent: Grid card } }
+            && card.Children.OfType<Border>().LastOrDefault(b => !b.IsHitTestVisible) is { } ring)
+        {
+            openRing = ring;
+            ring.Visibility = Visibility.Visible;
+        }
+    }
+
+    private void OnMenuClosed(object sender, object e)
+    {
+        if (openRing is not null)
+        {
+            openRing.Visibility = Visibility.Collapsed;
+            openRing = null;
+        }
+    }
+
+    /// <summary>这一页主题字典里的颜色（按现在的深浅色）。</summary>
+    private Brush Brush(string key) =>
+        Resources.ThemeDictionaries.TryGetValue(ActualTheme == ElementTheme.Dark ? "Default" : "Light", out var theme)
+        && ((ResourceDictionary)theme).TryGetValue(key, out var value)
+            ? (Brush)value
+            : (Brush)Application.Current.Resources[key];
 
     private static long IdOf(object sender) => sender is FrameworkElement { Tag: long id } ? id : -1;
 

@@ -42,10 +42,14 @@ public sealed partial class MainWindow : Window
     private State? state;
     /// <summary>页面胶囊现在是不是压在新番时间表的亚克力上（选中色不一样，要重建）。</summary>
     private bool navGlass;
+    /// <summary>页面胶囊现在套的是哪种样子（普通、时间表的玻璃、媒体库的浅灰），换了要重建。</summary>
+    private string navLook = "";
 
     public MainWindow()
     {
         InitializeComponent();
+        // 媒体库上标题栏的颜色按深浅色在代码里定，换主题时重算。
+        Root.ActualThemeChanged += (_, _) => UpdateTitleBar();
         ExtendsContentIntoTitleBar = true;
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
         SetTitleBar(TitleDrag);
@@ -229,10 +233,12 @@ public sealed partial class MainWindow : Window
         var onHome = shown == Page.Home && !video && Details.Visibility != Visibility.Visible && panel == TopPanel.None;
         var hero = onHome && Home.HeroUnderTitleBar;
         var glass = shown == Page.Schedule && !video && Details.Visibility != Visibility.Visible && panel == TopPanel.None;
+        var library = shown == Page.Library && !video && Details.Visibility != Visibility.Visible && panel == TopPanel.None;
         TitleBar.RequestedTheme = hero || glass ? ElementTheme.Dark : ElementTheme.Default;
         TitleHeroShade.Opacity = hero ? 1 : 0;
         TitleShade.Opacity = onHome && !hero ? 1 : 0;
         Glass(glass);
+        LibraryBar(library);
         CaptionOverVideo(video || hero || glass);
         UpdateCaption();
     }
@@ -270,9 +276,40 @@ public sealed partial class MainWindow : Window
             SettingsButton.ClearValue(Control.BackgroundProperty);
             SettingsButton.ClearValue(Control.BorderBrushProperty);
         }
-        if (on != navGlass)
+        navGlass = on;
+    }
+
+    /// <summary>
+    /// 媒体库上的标题栏（定稿 design/library/lib2-a.png）：选中的页面是 6% 的黑底（深色 10% 的白）、字加粗，
+    /// “登录”是 5% 的黑底（深色 8% 的白）没有边，设置按钮没有底、图标灰色。
+    /// </summary>
+    private void LibraryBar(bool on)
+    {
+        var dark = Root.ActualTheme == ElementTheme.Dark;
+        if (on)
         {
-            navGlass = on;
+            var clear = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            AccountButton.Background = new SolidColorBrush(dark ? Windows.UI.Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF) : Windows.UI.Color.FromArgb(0x0D, 0, 0, 0));
+            AccountButton.BorderBrush = clear;
+            SettingsButton.Background = clear;
+            SettingsButton.BorderBrush = clear;
+            SettingsButton.Foreground = new SolidColorBrush(dark ? Windows.UI.Color.FromArgb(0xFF, 0xC5, 0xC5, 0xC5) : Windows.UI.Color.FromArgb(0xFF, 0x6E, 0x6E, 0x73));
+        }
+        else if (!navGlass)
+        {
+            AccountButton.ClearValue(Control.BackgroundProperty);
+            AccountButton.ClearValue(Control.BorderBrushProperty);
+            SettingsButton.ClearValue(Control.BackgroundProperty);
+            SettingsButton.ClearValue(Control.BorderBrushProperty);
+        }
+        if (!on)
+        {
+            SettingsButton.ClearValue(Control.ForegroundProperty);
+        }
+        var look = navGlass ? "glass" : on ? (dark ? "library-dark" : "library") : "";
+        if (look != navLook)
+        {
+            navLook = look;
             // 胶囊的选中色在模板套上时就定了，换了要重建。
             navPages = [];
             if (state is not null)
@@ -280,6 +317,7 @@ public sealed partial class MainWindow : Window
                 UpdateNav(state);
             }
         }
+        MarkPills();
     }
 
     /// <summary>播放页开着时，按键都先交给它（快捷键不管焦点在哪个按钮上）。</summary>
@@ -376,7 +414,22 @@ public sealed partial class MainWindow : Window
                     Style = (Style)Application.Current.Resources["NavPill"],
                     Tag = page,
                 };
-                if (navGlass)
+                if (navLook.StartsWith("library"))
+                {
+                    var dark = navLook == "library-dark";
+                    var fill = dark ? Windows.UI.Color.FromArgb(0x1A, 0xFF, 0xFF, 0xFF) : Windows.UI.Color.FromArgb(0x0F, 0, 0, 0);
+                    var hover = dark ? Windows.UI.Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF) : Windows.UI.Color.FromArgb(0x16, 0, 0, 0);
+                    var text = new SolidColorBrush(dark ? Microsoft.UI.Colors.White : Windows.UI.Color.FromArgb(0xFF, 0x1D, 0x1D, 0x1F));
+                    pill.Resources["ToggleButtonBackgroundChecked"] = new SolidColorBrush(fill);
+                    pill.Resources["ToggleButtonBackgroundCheckedPointerOver"] = new SolidColorBrush(hover);
+                    pill.Resources["ToggleButtonBackgroundCheckedPressed"] = new SolidColorBrush(fill);
+                    pill.Resources["ToggleButtonForegroundChecked"] = text;
+                    pill.Resources["ToggleButtonForegroundCheckedPointerOver"] = text;
+                    pill.Resources["ToggleButtonForegroundCheckedPressed"] = text;
+                    pill.Resources["ToggleButtonBorderBrushChecked"] = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+                    pill.Foreground = text;
+                }
+                else if (navGlass)
                 {
                     var white = Windows.UI.Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF);
                     pill.Resources["ToggleButtonBackgroundChecked"] = new SolidColorBrush(Windows.UI.Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF));
@@ -396,18 +449,24 @@ public sealed partial class MainWindow : Window
                 Nav.Children.Add(pill);
             }
         }
+        MarkPills();
+    }
+
+    /// <summary>选中现在这一页的胶囊；媒体库上选中的那颗字加粗。</summary>
+    private void MarkPills()
+    {
         foreach (var pill in Nav.Children.OfType<ToggleButton>())
         {
             pill.IsChecked = (Page)pill.Tag == shown;
+            pill.FontWeight = navLook.StartsWith("library") && pill.IsChecked == true
+                ? Microsoft.UI.Text.FontWeights.SemiBold
+                : Microsoft.UI.Text.FontWeights.Normal;
         }
     }
 
     private void ShowPage()
     {
-        foreach (var pill in Nav.Children.OfType<ToggleButton>())
-        {
-            pill.IsChecked = (Page)pill.Tag == shown;
-        }
+        MarkPills();
         Home.Visibility = shown == Page.Home ? Visibility.Visible : Visibility.Collapsed;
         LibraryPage.Visibility = shown == Page.Library ? Visibility.Visible : Visibility.Collapsed;
         SchedulePage.Visibility = shown == Page.Schedule ? Visibility.Visible : Visibility.Collapsed;

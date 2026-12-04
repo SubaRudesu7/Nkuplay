@@ -21,10 +21,11 @@
         <views:HomeView x:Name="Home" Grid.Row="0" Grid.RowSpan="2" />
         <!-- 新番时间表也从窗口最上面开始：海报墙垫在标题栏下面。 -->
         <views:ScheduleView x:Name="SchedulePage" Grid.Row="0" Grid.RowSpan="2" Visibility="Collapsed" />
+        <!-- 媒体库的底色也铺到标题栏下面，内容从标题栏下面开始。 -->
+        <views:LibraryView x:Name="LibraryPage" Grid.Row="0" Grid.RowSpan="2" Visibility="Collapsed" />
 
         <!-- 别的页在标题栏下面。 -->
         <Grid x:Name="Pages" Grid.Row="1">
-            <views:LibraryView x:Name="LibraryPage" Visibility="Collapsed" />
             <TextBlock x:Name="NotYet" Visibility="Collapsed" Text="这一页还没做到 Windows 版里" Opacity="0.6"
                        HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="16" />
         </Grid>

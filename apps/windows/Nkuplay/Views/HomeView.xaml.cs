@@ -11,7 +11,7 @@ using uniffi.nkuplay_protocol;
 namespace Nkuplay.Views;
 
 /// <summary>
-/// 首页：左边大卡轮播媒体库里的番（剧照打底，右下角一张小海报，左下亚克力底板上是番名、开播日期、话数、类别和简介，
+/// 首页：左边大卡轮播媒体库里的番（剧照打底，右下角一张小海报，左下压着暗角的白字是番名、开播日期、话数、类别和简介，
 /// 底部正中翻页点）；右边两张卡是最近播放的两部；下面“观看历史”是最近播放的最多 8 条（4 列 2 行，卡上那两部也在里面）。
 /// 没有内容的卡就是一块空的亚克力，什么也不放。
 /// </summary>
@@ -97,8 +97,8 @@ public sealed partial class HomeView : UserControl
     // ——左边大卡——
 
     /// <summary>
-    /// 大卡 880×440、圆角 12：剧照打底（没有剧照用海报）；左下一块亚克力底板（离边 24、宽 600），上面番名 30 号、
-    /// “开播日期 · N 话 · 类别”、两行简介；右下角 120×170 的小海报（白描边、投影）；底部正中翻页点（离底边 16）。点开进详情页。
+    /// 大卡 880×440、圆角 12：剧照打底（没有剧照用海报），下面往上渐隐的暗角；左下的白字（离左 32、离底 44、宽 560）：
+    /// 番名 34 号（带一点投影）、“开播日期 · N 话 · 类别”、两行简介；右下角 120×170 的小海报（白描边、投影）；底部正中翻页点（离底边 16）。点开进详情页。
     /// </summary>
     private void UpdateBig(State state)
     {
@@ -126,17 +126,27 @@ public sealed partial class HomeView : UserControl
             content.Children.Add(new Image { Source = new BitmapImage(new Uri(backdrop.Url)), Stretch = Stretch.UniformToFill });
         }
 
-        // 左下的字：番名、开播日期 · 话数 · 类别、两行简介。
-        var text = new StackPanel();
-        text.Children.Add(new TextBlock
+        content.Children.Add(Shade());
+
+        // 左下的字（照 home-x3.png，直接压在暗角上）：番名、开播日期 · 话数 · 类别、两行简介。
+        var text = new StackPanel
+        {
+            Width = 560,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(32, 0, 0, 44),
+        };
+        var title = new TextBlock
         {
             Text = show.Title,
             FontFamily = new FontFamily("Segoe UI Variable Display"),
-            FontSize = 30,
+            FontSize = 34,
             FontWeight = Microsoft.UI.Text.FontWeights.Bold,
+            CharacterSpacing = -12,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            Foreground = Brush("HomeText"),
-        });
+            Foreground = White(0xFF),
+        };
+        text.Children.Add(Shadows.Under(title, 12, 2, 0.3f));
         var meta = string.Join(" · ", new[]
         {
             show.Premiere,
@@ -145,7 +155,7 @@ public sealed partial class HomeView : UserControl
         }.Where(part => part != ""));
         if (meta != "")
         {
-            text.Children.Add(new TextBlock { Text = meta, Margin = new Thickness(0, 6, 0, 0), FontSize = 13, Foreground = Brush("HomeSoft") });
+            text.Children.Add(new TextBlock { Text = meta, Margin = new Thickness(0, 6, 0, 0), FontSize = 13, Foreground = White(0xCC) });
         }
         if (show.Summary != "")
         {
@@ -159,16 +169,10 @@ public sealed partial class HomeView : UserControl
                 TextWrapping = TextWrapping.Wrap,
                 MaxLines = 2,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                Foreground = Brush("HomeSummary"),
+                Foreground = White(0xD9),
             });
         }
-        var panel = Glass(text, 12, new Thickness(22, 18, 22, 20));
-        panel.Width = 600;
-        var placed = Shadows.Under(panel, 16, 4, 0.12f);
-        placed.HorizontalAlignment = HorizontalAlignment.Left;
-        placed.VerticalAlignment = VerticalAlignment.Bottom;
-        placed.Margin = new Thickness(24, 0, 0, 24);
-        content.Children.Add(placed);
+        content.Children.Add(text);
 
         // 右下角的小海报：白描边、投影。
         if (show.HasPoster)
@@ -228,8 +232,8 @@ public sealed partial class HomeView : UserControl
     // ——右边两张卡——
 
     /// <summary>
-    /// 最近播放的一部：剧照（没有用离开时那一帧）打底；底部一块亚克力底板（离边 12），上面“今天 20:00”（带历史图标）、
-    /// 番名 17 号、“第N话 · 集名 · 看到 32%”；有进度的在底板下沿画一条进度。点了接着播。
+    /// 最近播放的一部：剧照（没有用离开时那一帧）打底，下面往上渐隐的暗角；底部的白字（离左右 18、离底 16）：
+    /// “今天 20:00”（带历史图标）、番名 17 号、“第N话 · 集名 · 看到 32%”；有进度的在卡片最下沿画一条 4 高的白色进度。点了接着播。
     /// </summary>
     private void UpdateRecentCard(Grid slot, Recent? recent, ref string? shown)
     {
@@ -253,12 +257,17 @@ public sealed partial class HomeView : UserControl
         {
             content.Children.Add(new Image { Source = new BitmapImage(new Uri(recent.Backdrop.Url)), Stretch = Stretch.UniformToFill });
         }
-        var text = new StackPanel();
+        content.Children.Add(Shade());
+        var text = new StackPanel
+        {
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(18, 0, 18, 16),
+        };
         if (recent.When != "")
         {
             var when = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-            when.Children.Add(new FontIcon { Glyph = "", FontSize = 12, Foreground = Brush("HomeSoft") });
-            when.Children.Add(new TextBlock { Text = recent.When, FontSize = 12, Foreground = Brush("HomeSoft") });
+            when.Children.Add(new FontIcon { Glyph = "\uE81C", FontSize = 12, Foreground = White(0xCC) });
+            when.Children.Add(new TextBlock { Text = recent.When, FontSize = 12, Foreground = White(0xCC) });
             text.Children.Add(when);
         }
         text.Children.Add(new TextBlock
@@ -268,7 +277,7 @@ public sealed partial class HomeView : UserControl
             FontSize = 17,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            Foreground = Brush("HomeText"),
+            Foreground = White(0xFF),
         });
         var note = Note(recent, withName: true);
         if (recent.Percent > 0 && !recent.Finished)
@@ -281,20 +290,19 @@ public sealed partial class HomeView : UserControl
             Margin = new Thickness(0, 2, 0, 0),
             FontSize = 12,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            Foreground = Brush("HomeSoft"),
+            Foreground = White(0xCC),
         });
-        var inner = new Grid();
-        inner.Children.Add(new Border { Padding = new Thickness(14, 10, 14, 10), Child = text });
-        // 有进度的在底板下沿画一条 3 高的进度（底板的圆角会把两头切圆）。
+        content.Children.Add(text);
+        // 有进度（没看完）的在卡片最下沿画一条：30% 的白槽里一段白色。
         if (recent.Percent > 0 && !recent.Finished)
         {
-            inner.Children.Add(Progress(recent.Percent / 100.0, 3, 0, VerticalAlignment.Bottom));
+            var fraction = Math.Clamp(recent.Percent / 100.0, 0, 1);
+            var bar = new Grid { Height = 4, VerticalAlignment = VerticalAlignment.Bottom, Background = White(0x4D) };
+            bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(fraction, GridUnitType.Star) });
+            bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1 - fraction, GridUnitType.Star) });
+            bar.Children.Add(new Border { Background = White(0xFF) });
+            content.Children.Add(bar);
         }
-        var panel = Glass(inner, 10, new Thickness(0));
-        var placed = Shadows.Under(panel, 16, 4, 0.12f);
-        placed.VerticalAlignment = VerticalAlignment.Bottom;
-        placed.Margin = new Thickness(12);
-        content.Children.Add(placed);
 
         var source = recent.Source;
         slot.Children.Add(Card(content, () => engine?.Send(new Command.OpenFile(source)), recent.Title));
@@ -517,16 +525,24 @@ public sealed partial class HomeView : UserControl
         return bar;
     }
 
-    /// <summary>一块亚克力底板：调淡的浅色亚克力，一圈 35% 的白边，圆角 <paramref name="radius"/>。</summary>
-    private Border Glass(UIElement child, double radius, Thickness padding) => new()
+    /// <summary>卡上压字的暗角：从底边 60% 的黑往上渐隐，到卡高的 55% 处没有。</summary>
+    private static Border Shade() => new()
     {
-        CornerRadius = new CornerRadius(radius),
-        Padding = padding,
-        BorderThickness = new Thickness(1),
-        BorderBrush = Brush("HomeGlassRim"),
-        Background = Brush("HomeGlass"),
-        Child = child,
+        IsHitTestVisible = false,
+        Background = new LinearGradientBrush
+        {
+            StartPoint = new Windows.Foundation.Point(0, 1),
+            EndPoint = new Windows.Foundation.Point(0, 0),
+            GradientStops =
+            {
+                new GradientStop { Color = Windows.UI.Color.FromArgb(0x99, 0, 0, 0), Offset = 0 },
+                new GradientStop { Color = Windows.UI.Color.FromArgb(0, 0, 0, 0), Offset = 0.55 },
+            },
+        },
     };
+
+    /// <summary>卡上的白字：<paramref name="alpha"/> 是不透明度（0xCC 即 80%）。</summary>
+    private static SolidColorBrush White(byte alpha) => new(Windows.UI.Color.FromArgb(alpha, 0xFF, 0xFF, 0xFF));
 
     /// <summary>一张卡：圆角 12，一圈半像素细边，下面一层柔和的投影；点了做 <paramref name="open"/>。</summary>
     private FrameworkElement Card(Grid content, Action open, string name)

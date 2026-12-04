@@ -6,19 +6,16 @@
 
     <!-- 首页（定稿 design/history/home-x3-acrylic.png，空的时候 home-x3-empty-b.png，条目菜单 home-x3-menu.png）：
          素的浅底（和媒体库一样），左边大卡轮播媒体库的番，右边两张卡是最近播放的两部，下面“观看历史”是最近播放的最多 8 条（卡上那两部也在里面）。
-         卡上的字压在调淡的浅色亚克力底板上（和设置页同一种），底板模糊下面的剧照。 -->
+         卡上的字是白字，直接压在画面下面往上渐隐的暗角上（照 home-x3.png）；没内容的卡是一块空的调淡浅色亚克力。 -->
     <UserControl.Resources>
         <ResourceDictionary>
             <ResourceDictionary.ThemeDictionaries>
                 <ResourceDictionary x:Key="Light">
                     <SolidColorBrush x:Key="HomeBack" Color="#FFFBFBFD" />
                     <SolidColorBrush x:Key="HomeText" Color="#FF1D1D1F" />
-                    <SolidColorBrush x:Key="HomeSoft" Color="#FF424245" />
-                    <SolidColorBrush x:Key="HomeSummary" Color="#D91D1D1F" />
                     <SolidColorBrush x:Key="HomeSub" Color="#FF86868B" />
-                    <!-- 卡上的亚克力底板：和设置页一样的调淡浅色亚克力，一圈 35% 的白边。 -->
+                    <!-- 没内容的卡：和设置页一样的调淡浅色亚克力。 -->
                     <AcrylicBrush x:Key="HomeGlass" TintColor="#FFF3F3F3" TintOpacity="0" TintLuminosityOpacity="0.6" FallbackColor="#E6F3F3F3" />
-                    <SolidColorBrush x:Key="HomeGlassRim" Color="#59FFFFFF" />
                     <SolidColorBrush x:Key="HomeEmptyRim" Color="#0F000000" />
                     <SolidColorBrush x:Key="HomeCardEmpty" Color="#FFE8E8ED" />
                     <SolidColorBrush x:Key="HomeCardRim" Color="#14000000" />
@@ -34,11 +31,8 @@
                 <ResourceDictionary x:Key="Default">
                     <SolidColorBrush x:Key="HomeBack" Color="#FF202020" />
                     <SolidColorBrush x:Key="HomeText" Color="#FFFFFFFF" />
-                    <SolidColorBrush x:Key="HomeSoft" Color="#FFC8C8CC" />
-                    <SolidColorBrush x:Key="HomeSummary" Color="#D9FFFFFF" />
                     <SolidColorBrush x:Key="HomeSub" Color="#FF98989D" />
                     <AcrylicBrush x:Key="HomeGlass" TintColor="#FF1C1C1C" TintOpacity="0" TintLuminosityOpacity="0.6" FallbackColor="#E61C1C1C" />
-                    <SolidColorBrush x:Key="HomeGlassRim" Color="#1AFFFFFF" />
                     <SolidColorBrush x:Key="HomeEmptyRim" Color="#14FFFFFF" />
                     <SolidColorBrush x:Key="HomeCardEmpty" Color="#FF2C2C2E" />
                     <SolidColorBrush x:Key="HomeCardRim" Color="#14FFFFFF" />

@@ -176,7 +176,7 @@ public sealed partial class ScheduleView : UserControl
         {
             grid.Children.Add(At(status, 3));
         }
-        var button = Clickable(grid, row.Id);
+        var button = Clickable(grid, row.Id, ListInset);
         button.Opacity = row.Aired ? 0.62 : 1;
         return button;
     }
@@ -263,7 +263,7 @@ public sealed partial class ScheduleView : UserControl
         go.Children.Add(new TextBlock { Text = expanded ? "收起" : "展开", FontSize = 13, FontWeight = FontWeights.SemiBold });
         go.Children.Add(new FontIcon { Glyph = expanded ? "" : "", FontSize = 10 });
         grid.Children.Add(At(go, 3));
-        var button = new Button { Style = Ui.Style("RowButton"), Content = grid };
+        var button = Spread(new Button { Style = Ui.Style("RowButton"), Content = grid }, ListInset);
         button.Click += (_, _) =>
         {
             expanded = !expanded;
@@ -288,7 +288,7 @@ public sealed partial class ScheduleView : UserControl
             TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center,
         }, 2));
-        return Clickable(grid, anime.Id);
+        return Clickable(grid, anime.Id, ListInset);
     }
 
     /// <summary>叠放的圆形海报头像，每张往左压 8，带一圈深色描边。</summary>
@@ -334,7 +334,7 @@ public sealed partial class ScheduleView : UserControl
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 VerticalAlignment = VerticalAlignment.Center,
             }, 2));
-            NextRows.Children.Add(Clickable(grid, anime.Id));
+            NextRows.Children.Add(Clickable(grid, anime.Id, NextInset));
         }
     }
 
@@ -453,9 +453,21 @@ public sealed partial class ScheduleView : UserControl
         return Shadows.Under(picture, 6, 2, 0.3f);
     }
 
-    private Button Clickable(Grid content, long id)
+    /// <summary>行按钮的悬停、按下底色往左右各多出这么多（列表两边留白 22、右栏 20 以内），盖住整行、不贴着时间。</summary>
+    private const double ListInset = 14, NextInset = 12;
+
+    /// <summary>让行按钮往两边伸出 <paramref name="inset"/>，内容用同样的内边距放回原位；底色带圆角。</summary>
+    private static Button Spread(Button button, double inset)
     {
-        var button = new Button { Style = Ui.Style("RowButton"), Content = content };
+        button.Margin = new Thickness(-inset, 0, -inset, 0);
+        button.Padding = new Thickness(inset, 0, inset, 0);
+        button.CornerRadius = new CornerRadius(8);
+        return button;
+    }
+
+    private Button Clickable(Grid content, long id, double inset)
+    {
+        var button = Spread(new Button { Style = Ui.Style("RowButton"), Content = content }, inset);
         button.Click += (_, _) => engine?.Send(new Command.OpenAnime(id));
         return button;
     }

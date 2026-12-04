@@ -64,7 +64,8 @@
             <Border x:Name="NextBox" Grid.Column="2" VerticalAlignment="Top" CornerRadius="22" Padding="20,16,20,10"
                     Background="{StaticResource GlassDark}" BorderBrush="#1AFFFFFF" BorderThickness="1">
                 <StackPanel>
-                    <Button x:Name="NextHeader" Style="{StaticResource RowButton}" Click="OnNextDay">
+                    <Button x:Name="NextHeader" Style="{StaticResource RowButton}" Click="OnNextDay"
+                            Margin="-12,0,-12,0" Padding="12,0,12,0" CornerRadius="8">
                         <Grid>
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <TextBlock x:Name="NextTitle" FontSize="16" FontWeight="Bold" VerticalAlignment="Bottom" />

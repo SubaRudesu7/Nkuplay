@@ -33,12 +33,12 @@ public sealed class EpisodeCard
 
 /// <summary>
 /// 番剧详情页：从海报墙或新番点进来，盖满窗口。上半部是选中那一集的剧照，左边和下面渐隐成页面底色托住文字；
-/// 往下依次是横幅、剧集条、评论和资料，一起滚动。
+/// 往下是横幅和剧集条；评论、评分、制作信息在“资料”对话框里。
 /// </summary>
 public sealed partial class DetailsView : UserControl
 {
     /// <summary>一集缩略图的宽度加间距：剧集条按它算滚到第几集。</summary>
-    private const double EpisodeStride = 248 + 22;
+    private const double EpisodeStride = 292 + 22;
 
     private EngineHost? engine;
     private State? state;
@@ -46,11 +46,11 @@ public sealed partial class DetailsView : UserControl
     private long shownStripSerial = -1;
     private string shownBackdrop = "";
     private bool backdropOnA = true;
-    private DetailComment[] shownComments = [];
-    private bool shownExpanded;
+    /// <summary>资料对话框开着。</summary>
+    private bool infoOpen;
     private readonly DispatcherTimer rotate = new() { Interval = TimeSpan.FromSeconds(8) };
     /// <summary>上次照着建的内容：状态每秒都会变，没变的部分不重建。</summary>
-    private string shownOverview = "", shownTags = "", shownGroups = "", shownScores = "";
+    private string shownOverview = "", shownTags = "", shownGroups = "", shownInfo = "";
 
     /// <summary>`now` 和上次的不一样就记下来并返回真。</summary>
     private static bool Changed(ref string last, string now)
@@ -88,13 +88,14 @@ public sealed partial class DetailsView : UserControl
         {
             Scroller.ChangeView(null, 0, null, true);
             shownStripSerial = -1;
-            shownOverview = shownTags = shownGroups = shownScores = "";
+            shownOverview = shownTags = shownGroups = shownInfo = "";
+            ShowInfo(false);
         }
         UpdateBanner(state);
         UpdateBackdrop(state);
         UpdateGroups(state);
         UpdateEpisodes(state);
-        UpdateBottom(state);
+        UpdateInfo(state);
         if (state.DetailRotates && !rotate.IsEnabled)
         {
             rotate.Start();
@@ -366,101 +367,153 @@ public sealed partial class DetailsView : UserControl
         return episodes.Length == 0 ? 0 : episodes[Math.Clamp(index, 0, episodes.Length - 1)].Id;
     }
 
-    // ——评论和资料——
+    // ——资料对话框——
 
-    private void UpdateBottom(State state)
+    /// <summary>资料对话框开着时，Esc 先关它；关了返回真。</summary>
+    internal bool CloseInfo()
     {
-        Bottom.Visibility = state.DetailKnown ? Visibility.Visible : Visibility.Collapsed;
-        if (!state.DetailKnown)
+        if (!infoOpen)
         {
-            return;
+            return false;
         }
-        CommentSource.Text = state.DetailCommentSource == "" ? "" : $"{state.DetailCommentSource} · {state.DetailCommentCount} 条";
-        if (!state.DetailComments.SequenceEqual(shownComments) || state.DetailCommentsExpanded != shownExpanded)
-        {
-            shownComments = state.DetailComments;
-            shownExpanded = state.DetailCommentsExpanded;
-            Comments.ItemsSource = state.DetailComments.Select(Comment).ToList();
-        }
-        ToggleComments.Visibility = state.DetailCommentsMore || state.DetailCommentsExpanded ? Visibility.Visible : Visibility.Collapsed;
-        ToggleComments.Content = state.DetailCommentsExpanded ? "收起 ˄" : "展开全部 ˅";
+        ShowInfo(false);
+        return true;
+    }
 
-        var scores = string.Join("|", state.DetailScores.Select(s => s.Site + s.Score))
-            + "#" + string.Join("|", state.DetailFacts.Select(f => f.Key + f.Value));
-        if (!Changed(ref shownScores, scores))
+    private void ShowInfo(bool open)
+    {
+        infoOpen = open;
+        InfoLayer.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        // 开着时“资料”圆钮是黑底白图标。
+        InfoButton.Background = open ? Brush("InfoOnBack") : null;
+        InfoButton.Foreground = open ? Brush("InfoOnFore") : null;
+        if (!open)
         {
-            return;
+            InfoButton.ClearValue(Control.BackgroundProperty);
+            InfoButton.ClearValue(Control.ForegroundProperty);
         }
-        Scores.Children.Clear();
-        foreach (var score in state.DetailScores)
+        foreach (var key in new[] { "ButtonBackgroundPointerOver", "ButtonBackgroundPressed", "ButtonForegroundPointerOver", "ButtonForegroundPressed" })
         {
-            Scores.Children.Add(new TextBlock
+            if (open)
             {
-                Text = $"{score.Site}：{score.Score}",
-                Style = Style("CaptionTextBlockStyle"),
-                Foreground = Brush("TextFillColorSecondaryBrush"),
-            });
-        }
-        Facts.Children.Clear();
-        foreach (var fact in state.DetailFacts)
-        {
-            Facts.Children.Add(new StackPanel
+                InfoButton.Resources[key] = key.Contains("Background") ? InfoButton.Background : InfoButton.Foreground;
+            }
+            else
             {
-                Orientation = Orientation.Horizontal,
-                Spacing = 8,
-                Children =
-                {
-                    new TextBlock { Text = fact.Key, Style = Style("CaptionTextBlockStyle"), FontWeight = Microsoft.UI.Text.FontWeights.SemiBold },
-                    new TextBlock
-                    {
-                        Text = fact.Value,
-                        Style = Style("CaptionTextBlockStyle"),
-                        TextWrapping = TextWrapping.Wrap,
-                        MaxLines = 2,
-                        MaxWidth = 360,
-                        TextTrimming = TextTrimming.CharacterEllipsis,
-                    },
-                },
-            });
+                InfoButton.Resources.Remove(key);
+            }
         }
     }
 
-    /// <summary>一条短评：用户名、打分，正文（没展开时两行），下面一条分隔线。</summary>
-    private UIElement Comment(DetailComment comment)
+    /// <summary>对话框“简介”页：官方海报、作品名、日文名、完整简介，下面制作信息。</summary>
+    private void UpdateInfo(State state)
     {
-        var top = new Grid();
-        top.Children.Add(new TextBlock { Text = comment.User, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
-        if (comment.Score > 0)
+        var info = string.Join("|", state.DetailTitle, state.DetailNativeTitle, state.DetailSummary, state.DetailPoster.Url,
+            state.DetailCommentCount, string.Join("#", state.DetailFacts.Select(f => f.Key + "=" + f.Value)));
+        if (!Changed(ref shownInfo, info))
         {
-            top.Children.Add(new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                HorizontalAlignment = HorizontalAlignment.Right,
-                Spacing = 4,
-                Children =
-                {
-                    new TextBlock { Text = $"{comment.Score}", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Brush("SystemFillColorCriticalBrush") },
-                    new TextBlock { Text = "/ 10", Style = Style("CaptionTextBlockStyle"), Foreground = Brush("TextFillColorSecondaryBrush"), VerticalAlignment = VerticalAlignment.Bottom },
-                },
-            });
+            return;
         }
-        return new StackPanel
+        InfoTitle.Text = state.DetailTitle;
+        InfoNative.Text = state.DetailNativeTitle;
+        InfoNative.Visibility = state.DetailNativeTitle == "" ? Visibility.Collapsed : Visibility.Visible;
+        InfoSummary.Text = state.DetailSummary;
+        InfoPoster.Background = state.DetailHasPoster && state.DetailPoster.Url != ""
+            ? new ImageBrush { Stretch = Stretch.UniformToFill, ImageSource = new BitmapImage(new Uri(state.DetailPoster.Url)) }
+            : Brush("InfoRule");
+        if (InfoPosterCell.Children.Count == 1)
         {
-            Spacing = 4,
-            Children =
+            var host = new Border();
+            InfoPosterCell.Children.Insert(0, host);
+            Shadows.Drop(host, InfoPoster, 18, 6, 0.2f);
+        }
+        UpdateTabs(state);
+        UpdateFacts(state);
+    }
+
+    /// <summary>左边的分页。评论、评分两页还没有定稿，先只放着。</summary>
+    private void UpdateTabs(State state)
+    {
+        InfoTabs.Children.Clear();
+        void Add(string label, string count, bool on)
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+            row.Children.Add(new TextBlock
             {
-                top,
-                new TextBlock
-                {
-                    Text = comment.Text,
-                    TextWrapping = TextWrapping.Wrap,
-                    MaxLines = shownExpanded ? 0 : 2,
-                    TextTrimming = TextTrimming.CharacterEllipsis,
-                    Foreground = Brush("TextFillColorSecondaryBrush"),
-                },
-                new MenuFlyoutSeparator(),
-            },
-        };
+                Text = label,
+                FontSize = 14,
+                FontWeight = on ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
+                Foreground = Brush(on ? "InfoStrong" : "InfoText"),
+            });
+            if (count != "")
+            {
+                row.Children.Add(new TextBlock { Text = count, FontSize = 12, Foreground = Brush("InfoCount"), VerticalAlignment = VerticalAlignment.Center });
+            }
+            var tab = new Border
+            {
+                Height = 36,
+                Padding = new Thickness(14, 0, 14, 0),
+                CornerRadius = new CornerRadius(18),
+                Background = on ? Brush("InfoTabOn") : null,
+                Child = row,
+            };
+            InfoTabs.Children.Add(on ? Shadows.Under(tab, 3, 1, 0.08f) : tab);
+        }
+        Add("简介", "", true);
+        Add("评论", state.DetailCommentCount > 0 ? $"{state.DetailCommentCount}" : "", false);
+        Add("评分", "", false);
+    }
+
+    /// <summary>制作信息：短的两列排，长的各占一整行；每项下面一条淡线。</summary>
+    private void UpdateFacts(State state)
+    {
+        InfoFacts.Children.Clear();
+        InfoFacts.RowDefinitions.Clear();
+        var row = 0;
+        var column = 0;
+        foreach (var fact in state.DetailFacts)
+        {
+            var wide = fact.Value.Length > 20;
+            if (wide && column == 1)
+            {
+                row++;
+                column = 0;
+            }
+            InfoFacts.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            var line = new Grid
+            {
+                ColumnSpacing = 12,
+                Padding = new Thickness(0, 6, 0, 6),
+                BorderBrush = Brush("InfoRowRule"),
+                BorderThickness = new Thickness(0, 0, 0, 1),
+            };
+            line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(60) });
+            line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            line.Children.Add(new TextBlock { Text = fact.Key, FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = Brush("InfoStrong") });
+            var value = new TextBlock
+            {
+                Text = fact.Value,
+                FontSize = 13,
+                Foreground = Brush("InfoValue"),
+                TextWrapping = wide ? TextWrapping.Wrap : TextWrapping.NoWrap,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            };
+            Grid.SetColumn(value, 1);
+            line.Children.Add(value);
+            Grid.SetRow(line, row);
+            Grid.SetColumn(line, column);
+            Grid.SetColumnSpan(line, wide ? 2 : 1);
+            InfoFacts.Children.Add(line);
+            if (wide || column == 1)
+            {
+                row++;
+                column = 0;
+            }
+            else
+            {
+                column = 1;
+            }
+        }
     }
 
     // ——点击——
@@ -491,7 +544,11 @@ public sealed partial class DetailsView : UserControl
 
     private void OnLater(object sender, RoutedEventArgs e) => Send(new Command.PageEpisodes(FrontEpisode(), 1));
 
-    private void OnToggleComments(object sender, RoutedEventArgs e) => Send(new Command.ToggleComments());
+    private void OnInfo(object sender, RoutedEventArgs e) => ShowInfo(!infoOpen);
+
+    private void OnInfoClose(object sender, RoutedEventArgs e) => ShowInfo(false);
+
+    private void OnInfoMask(object sender, Microsoft.UI.Xaml.Input.TappedRoutedEventArgs e) => ShowInfo(false);
 
     private void OnEpisode(object sender, RoutedEventArgs e)
     {
@@ -501,7 +558,11 @@ public sealed partial class DetailsView : UserControl
         }
     }
 
-    private static Brush Brush(string key) => (Brush)Application.Current.Resources[key];
+    /// <summary>先找这一页自己的（资料对话框的颜色分深浅），再找应用的。</summary>
+    private Brush Brush(string key) => Resources.ThemeDictionaries.TryGetValue(ActualTheme == ElementTheme.Dark ? "Default" : "Light", out var theme)
+        && theme is ResourceDictionary dictionary && dictionary.TryGetValue(key, out var own)
+        ? (Brush)own
+        : (Brush)Application.Current.Resources[key];
 
     private static Style Style(string key) => (Style)Application.Current.Resources[key];
 }

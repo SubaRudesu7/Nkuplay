@@ -291,8 +291,11 @@ public sealed partial class MainWindow : Window
         }
         else if (Details.Visibility == Visibility.Visible && e.Key == Windows.System.VirtualKey.Escape)
         {
-            // 详情页上 Esc 是返回；播放时 Esc 留给播放页（退出全屏）。
-            engine.Send(new Command.CloseDetails());
+            // 详情页上 Esc 先关资料对话框，再是返回；播放时 Esc 留给播放页（退出全屏）。
+            if (!Details.CloseInfo())
+            {
+                engine.Send(new Command.CloseDetails());
+            }
             e.Handled = true;
         }
         else if (panel == TopPanel.Settings)

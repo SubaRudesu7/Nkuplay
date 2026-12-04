@@ -402,31 +402,51 @@ public sealed partial class HomeView : UserControl
         };
         AutomationProperties.SetName(more, "更多");
         var id = recent.Id;
-        var menu = new MenuFlyout
+        // 整条：往外扩 8，指针停上去浅灰底、圆角 12；菜单开着时也保持。点了接着播。
+        var item = new Border
         {
-            Placement = FlyoutPlacementMode.BottomEdgeAlignedRight,
-            MenuFlyoutPresenterStyle = (Style)Resources["HomeMenu"],
+            Margin = new Thickness(-8),
+            Padding = new Thickness(8),
+            CornerRadius = new CornerRadius(12),
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
         };
-        var finish = new MenuFlyoutItem
+        // 菜单：点“⋯”往下弹、和按钮右对齐；在这一条上右键，在指针处弹。内容一样。
+        var menuOpen = false;
+        MenuFlyout Menu(FlyoutPlacementMode placement)
         {
-            Text = "标记为看完",
-            Style = (Style)Resources["HomeMenuItem"],
-            Icon = new FontIcon { Glyph = "" },
-            IsEnabled = !recent.Finished,
-        };
-        finish.Click += (_, _) => engine?.Send(new Command.FinishRecent(id));
-        var remove = new MenuFlyoutItem
-        {
-            Text = "删除",
-            Style = (Style)Resources["HomeMenuItem"],
-            Icon = new FontIcon { Glyph = "", Foreground = Brush("HomeDanger") },
-            Foreground = Brush("HomeDanger"),
-        };
-        remove.Click += (_, _) => engine?.Send(new Command.HideRecent(id));
-        menu.Items.Add(finish);
-        menu.Items.Add(new MenuFlyoutSeparator { Padding = new Thickness(4, 5, 4, 5) });
-        menu.Items.Add(remove);
-        more.Flyout = menu;
+            var menu = new MenuFlyout
+            {
+                Placement = placement,
+                MenuFlyoutPresenterStyle = (Style)Resources["HomeMenu"],
+            };
+            var finish = new MenuFlyoutItem
+            {
+                Text = "标记为看完",
+                Style = (Style)Resources["HomeMenuItem"],
+                Icon = new FontIcon { Glyph = "\uE73E" },
+                IsEnabled = !recent.Finished,
+            };
+            finish.Click += (_, _) => engine?.Send(new Command.FinishRecent(id));
+            var remove = new MenuFlyoutItem
+            {
+                Text = "删除",
+                Style = (Style)Resources["HomeMenuItem"],
+                Icon = new FontIcon { Glyph = "\uE74D", Foreground = Brush("HomeDanger") },
+                Foreground = Brush("HomeDanger"),
+            };
+            remove.Click += (_, _) => engine?.Send(new Command.HideRecent(id));
+            menu.Items.Add(finish);
+            menu.Items.Add(new MenuFlyoutSeparator { Padding = new Thickness(4, 5, 4, 5) });
+            menu.Items.Add(remove);
+            menu.Opened += (_, _) => menuOpen = true;
+            menu.Closed += (_, _) =>
+            {
+                menuOpen = false;
+                Hover(false);
+            };
+            return menu;
+        }
+        more.Flyout = Menu(FlyoutPlacementMode.BottomEdgeAlignedRight);
 
         var row = new Grid { ColumnSpacing = 14 };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -438,16 +458,7 @@ public sealed partial class HomeView : UserControl
         row.Children.Add(text);
         row.Children.Add(more);
 
-        // 整条：往外扩 8，指针停上去浅灰底、圆角 12；菜单开着时也保持。点了接着播。
-        var item = new Border
-        {
-            Margin = new Thickness(-8),
-            Padding = new Thickness(8),
-            CornerRadius = new CornerRadius(12),
-            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-            Child = row,
-        };
-        var menuOpen = false;
+        item.Child = row;
         void Hover(bool on)
         {
             item.Background = on ? Brush("HomeHover") : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
@@ -455,11 +466,13 @@ public sealed partial class HomeView : UserControl
         }
         item.PointerEntered += (_, _) => Hover(true);
         item.PointerExited += (_, _) => Hover(menuOpen);
-        menu.Opened += (_, _) => menuOpen = true;
-        menu.Closed += (_, _) =>
+        // 右键：普通的框挂 ContextFlyout 不会自己弹，自己在指针处弹。
+        var context = Menu(FlyoutPlacementMode.BottomEdgeAlignedLeft);
+        item.RightTapped += (_, e) =>
         {
-            menuOpen = false;
-            Hover(false);
+            e.Handled = true;
+            Hover(true);
+            context.ShowAt(item, e.GetPosition(item));
         };
         var source = recent.Source;
         item.Tapped += (_, e) =>

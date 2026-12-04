@@ -4,8 +4,32 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
+    <!-- 整页底是调淡的亚克力，透出下面模糊的页面（定稿 design/player/a-settings.png）：浅色底约 rgba(243,243,243,.6)，
+         分组卡片 62% 的白，分隔线 6% 的黑，返回按钮 72% 的白，分段控件槽 6% 的黑，下拉框和按钮 60% 的白。
+         这里盖掉 App.xaml 里那几个样式用的系统颜色，只在设置页里生效。深色是同样做法的深底。 -->
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <AcrylicBrush x:Key="SettingsGlass" TintColor="#FFF3F3F3" TintOpacity="0" TintLuminosityOpacity="0.6" FallbackColor="#FFF3F3F3" />
+                    <SolidColorBrush x:Key="SettingsBack" Color="#B8FFFFFF" />
+                    <SolidColorBrush x:Key="CardBackgroundFillColorDefaultBrush" Color="#9EFFFFFF" />
+                    <SolidColorBrush x:Key="CardStrokeColorDefaultBrush" Color="#0F000000" />
+                    <SolidColorBrush x:Key="DividerStrokeColorDefaultBrush" Color="#0F000000" />
+                    <SolidColorBrush x:Key="ControlAltFillColorQuarternaryBrush" Color="#0F000000" />
+                    <SolidColorBrush x:Key="ButtonBackground" Color="#99FFFFFF" />
+                    <SolidColorBrush x:Key="ComboBoxBackground" Color="#99FFFFFF" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Default">
+                    <AcrylicBrush x:Key="SettingsGlass" TintColor="#FF1C1C1C" TintOpacity="0" TintLuminosityOpacity="0.6" FallbackColor="#FF1C1C1C" />
+                    <SolidColorBrush x:Key="SettingsBack" Color="#1FFFFFFF" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+        </ResourceDictionary>
+    </UserControl.Resources>
+
     <!-- 设置页：盖满窗口。标题栏那一行是返回和“设置”；左边胶囊分类，右边一组组的行。 -->
-    <Grid Background="{ThemeResource SolidBackgroundFillColorBaseBrush}">
+    <Grid Background="{ThemeResource SettingsGlass}">
         <Grid.RowDefinitions>
             <RowDefinition Height="48" />
             <RowDefinition Height="*" />
@@ -20,7 +44,7 @@
                 <ColumnDefinition Width="138" />
             </Grid.ColumnDefinitions>
             <Button Width="36" Height="36" Padding="0" CornerRadius="18" Margin="26,0,0,0" VerticalAlignment="Center"
-                    Click="OnBack" ToolTipService.ToolTip="返回" AutomationProperties.Name="返回">
+                    Background="{ThemeResource SettingsBack}" Click="OnBack" ToolTipService.ToolTip="返回" AutomationProperties.Name="返回">
                 <FontIcon Glyph="&#xE72B;" FontSize="14" />
             </Button>
             <TextBlock Grid.Column="1" Text="设置" FontSize="15" FontWeight="SemiBold" Margin="14,0,0,0" VerticalAlignment="Center" />

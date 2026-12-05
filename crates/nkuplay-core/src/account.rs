@@ -1,8 +1,10 @@
 //! Bangumi 账号：登录（OAuth 或令牌）、记下令牌、和 Bangumi 同步观看记录。
 //!
 //! 同步是双向的，按集取并集，看过的为准、不会自动取消：
-//! - 本机看完一集（播到 90% 或标记为看完），几秒后在 Bangumi 上把那一集标成看过；
-//!   条目还没收藏（或只是“想看”）时先改成“在看”。连不上时记着，下次再发。
+//! - 本机看完一集（播到结尾或标记为看完），几秒后在 Bangumi 上把那一集标成看过；
+//!   条目还没收藏（或只是“想看”）时先改成“在看”，正片全部看过了改成“看过”。连不上时记着，下次再发。
+//!   只改“在看”和“看过”：搁置、抛弃的条目只标集，不动收藏。
+//! - OAuth 的令牌一周左右过期：同步时离过期不到一天就续，服务器说令牌不行了也先续一次再说。
 //! - 登录时、启动后和每 30 分钟，读 Bangumi 上的收藏：“在看”的列进观看记录；
 //!   媒体库里认出的番在 Bangumi 上看过的集，本机没看完的记成看完。
 //!
@@ -685,8 +687,9 @@ struct SyncJob<'a> {
 
 impl SyncJob<'_> {
     fn run(mut self, pending: &[Pending], library: &BTreeSet<i64>) -> Result<Synced, SyncFailed> {
+        // 连不上只是这次失败；令牌被拒、续不了是登录过期了。
         let fail = |error: Error| {
-            let expired = matches!(error, Error::Unauthorized);
+            let expired = !matches!(error, Error::Transport(_));
             let reason = if expired {
                 "登录过期了".to_string()
             } else {
@@ -696,16 +699,23 @@ impl SyncJob<'_> {
         };
         let mut renewed = None;
         if self.token.due(unix_now()) {
-            let token = self.remote.refresh(&self.token).map_err(fail)?;
-            self.token = token.clone();
-            renewed = Some(token);
+            renewed = Some(self.renew().map_err(fail)?);
         }
-        let sent = self.push(pending).map_err(fail)?;
-        let collections = self
-            .remote
-            .collections(&self.token, &self.username)
-            .map_err(fail)?;
-        let watched = self.pull(&collections, library);
+        let mut result = self.attempt(pending, library);
+        // 令牌提前失效了：能续的续一次再试。
+        if matches!(result, Err(Error::Unauthorized))
+            && renewed.is_none()
+            && self.token.refresh.is_some()
+        {
+            renewed = Some(self.renew().map_err(fail)?);
+            result = self.attempt(pending, library);
+        }
+        let (sent, collections, watched) = result.map_err(|error| match error {
+            Error::Transport(_) => fail(error),
+            Error::Unauthorized => fail(error),
+            // 别的错误（服务器出错、应答读不懂）只是这次没同步成。
+            _ => ("同步失败".to_string(), false),
+        })?;
         Ok(Synced {
             token: renewed,
             collections,
@@ -713,6 +723,26 @@ impl SyncJob<'_> {
             subjects: self.found,
             watched,
         })
+    }
+
+    /// 续令牌，换上新的。
+    fn renew(&mut self) -> Result<Token, Error> {
+        let token = self.remote.refresh(&self.token)?;
+        self.token = token.clone();
+        Ok(token)
+    }
+
+    /// 发出去、再读回来。
+    #[allow(clippy::type_complexity)]
+    fn attempt(
+        &mut self,
+        pending: &[Pending],
+        library: &BTreeSet<i64>,
+    ) -> Result<(Vec<Pending>, Vec<Collection>, Vec<(i64, Option<Vec<u32>>)>), Error> {
+        let sent = self.push(pending)?;
+        let collections = self.remote.collections(&self.token, &self.username)?;
+        let watched = self.pull(&collections, library);
+        Ok((sent, collections, watched))
     }
 
     /// 作品 `anime_id` 是 Bangumi 的哪个条目：先看记下的，再看弹弹play 详情里的资料站链接。
@@ -785,7 +815,19 @@ impl SyncJob<'_> {
             self.remote
                 .set_collection(&self.token, subject, CollectionType::Doing)?;
         }
-        self.remote.mark_watched(&self.token, subject, &ids)
+        self.remote.mark_watched(&self.token, subject, &ids)?;
+        // 在看的番正片全部看过了（还没播的集也算没看），改成看过。
+        if matches!(
+            kind,
+            None | Some(CollectionType::Wish) | Some(CollectionType::Doing)
+        ) {
+            let mine = self.remote.episode_collections(&self.token, subject)?;
+            if !mine.is_empty() && mine.iter().all(EpisodeCollection::watched) {
+                self.remote
+                    .set_collection(&self.token, subject, CollectionType::Done)?;
+            }
+        }
+        Ok(())
     }
 
     /// 媒体库里的番在 Bangumi 上看过了哪几集。单个条目读不到就跳过。
@@ -1023,8 +1065,11 @@ mod tests {
         collections: Mutex<Vec<Collection>>,
         /// 自己对条目的收藏；没有是没收藏。
         mine: Mutex<Option<Collection>>,
-        watched: Vec<u32>,
+        /// Bangumi 上看过的集；标记了的也加进来。
+        watched: Mutex<Vec<u32>>,
         expired: bool,
+        /// 令牌是 `old` 时说令牌不行了（要续）。
+        stale: bool,
     }
 
     impl Fake {
@@ -1075,7 +1120,12 @@ mod tests {
         }
 
         fn refresh(&self, token: &Token) -> Result<Token, Error> {
-            Ok(token.clone())
+            self.log(format!("refresh {}", token.access));
+            Ok(Token {
+                access: "new".into(),
+                refresh: Some("r2".into()),
+                expires_at: Some(unix_now() + 7 * 24 * 3600),
+            })
         }
 
         fn me(&self, token: &Token) -> Result<User, Error> {
@@ -1096,7 +1146,7 @@ mod tests {
 
         fn collections(&self, _token: &Token, username: &str) -> Result<Vec<Collection>, Error> {
             self.log(format!("collections {username}"));
-            if self.expired {
+            if self.expired || (self.stale && _token.access == "old") {
                 return Err(Error::Unauthorized);
             }
             Ok(self.collections.lock().unwrap().clone())
@@ -1129,7 +1179,11 @@ mod tests {
             Ok((1..=12)
                 .map(|number| EpisodeCollection {
                     episode: episode(number),
-                    kind: if self.watched.contains(&number) { 2 } else { 0 },
+                    kind: if self.watched.lock().unwrap().contains(&number) {
+                        2
+                    } else {
+                        0
+                    },
                 })
                 .collect())
         }
@@ -1141,6 +1195,10 @@ mod tests {
             episodes: &[i64],
         ) -> Result<(), Error> {
             self.log(format!("mark {subject} {episodes:?}"));
+            self.watched
+                .lock()
+                .unwrap()
+                .extend(episodes.iter().map(|id| (id - 1000) as u32));
             Ok(())
         }
     }
@@ -1294,7 +1352,7 @@ mod tests {
     #[test]
     fn episodes_watched_on_bangumi_are_finished_here() {
         let fake = Arc::new(Fake {
-            watched: vec![1, 3],
+            watched: Mutex::new(vec![1, 3]),
             ..Fake::default()
         });
         fake.collections.lock().unwrap().push(doing(2));
@@ -1331,7 +1389,7 @@ mod tests {
     #[test]
     fn signing_out_forgets_the_account_but_not_the_progress() {
         let fake = Arc::new(Fake {
-            watched: vec![1],
+            watched: Mutex::new(vec![1]),
             ..Fake::default()
         });
         fake.collections.lock().unwrap().push(doing(1));
@@ -1345,6 +1403,87 @@ mod tests {
         assert_eq!(engine.state.account_name, "");
         assert!(vault.load().is_none());
         assert!(engine.library.progress.contains_key(&url(1)));
+    }
+
+    #[test]
+    fn the_last_episode_makes_the_show_watched() {
+        let fake = Arc::new(Fake {
+            watched: Mutex::new((1..=11).collect()),
+            ..Fake::default()
+        });
+        *fake.mine.lock().unwrap() = Some(doing(11));
+        let mut engine = engine(fake.clone(), Arc::new(Memory::default()));
+        engine.library.folders[0].series[0].episodes[2].episode = Some(12);
+        engine.sign_in_with_token_at("good".into()).unwrap();
+        engine.wake();
+        engine.account_finished(&[url(3)]);
+        engine.account_timer(Instant::now() + PUSH_AFTER);
+        engine.wake();
+        let calls = fake.calls();
+        assert!(calls.contains(&format!("mark {LARA} [1012]")), "{calls:?}");
+        assert!(calls.contains(&format!("set {LARA} 2")), "{calls:?}");
+        assert!(!calls.contains(&format!("set {LARA} 3")), "{calls:?}");
+    }
+
+    #[test]
+    fn a_show_still_missing_episodes_stays_watching() {
+        let fake = Arc::new(Fake::default());
+        let mut engine = engine(fake.clone(), Arc::new(Memory::default()));
+        engine.sign_in_with_token_at("good".into()).unwrap();
+        engine.wake();
+        engine.account_finished(&[url(1)]);
+        engine.account_timer(Instant::now() + PUSH_AFTER);
+        engine.wake();
+        let calls = fake.calls();
+        assert!(calls.contains(&format!("set {LARA} 3")), "{calls:?}");
+        assert!(!calls.contains(&format!("set {LARA} 2")), "{calls:?}");
+    }
+
+    #[test]
+    fn a_rejected_token_is_renewed_once() {
+        let fake = Arc::new(Fake {
+            stale: true,
+            ..Fake::default()
+        });
+        let vault = Arc::new(Memory::default());
+        let mut engine = engine(fake.clone(), vault.clone());
+        engine.take_signed_in(
+            engine.account.generation,
+            Ok((
+                Token {
+                    access: "old".into(),
+                    refresh: Some("r".into()),
+                    expires_at: Some(unix_now() + 3 * 24 * 3600),
+                },
+                fake.me(&Token::personal("good")).unwrap(),
+            )),
+        );
+        engine.wake();
+        assert_eq!(engine.state.account_phase, AccountPhase::SignedIn);
+        assert_eq!(engine.state.account_problem, "");
+        assert_eq!(vault.load().unwrap().access, "new");
+        assert!(fake.calls().contains(&"refresh old".to_string()));
+    }
+
+    #[test]
+    fn a_token_near_its_end_is_renewed_before_syncing() {
+        let fake = Arc::new(Fake::default());
+        let vault = Arc::new(Memory::default());
+        let mut engine = engine(fake.clone(), vault.clone());
+        engine.take_signed_in(
+            engine.account.generation,
+            Ok((
+                Token {
+                    access: "soon".into(),
+                    refresh: Some("r".into()),
+                    expires_at: Some(unix_now() + 3600),
+                },
+                fake.me(&Token::personal("good")).unwrap(),
+            )),
+        );
+        engine.wake();
+        assert_eq!(fake.calls()[1], "refresh soon");
+        assert_eq!(vault.load().unwrap().access, "new");
     }
 
     #[test]

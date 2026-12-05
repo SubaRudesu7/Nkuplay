@@ -39,6 +39,10 @@ public sealed partial class PlayerView : UserControl
     /// <summary>最后一次有操作的时刻；过了“控制栏停留”的秒数就收起上下栏。</summary>
     private DateTime lastInput = DateTime.UtcNow;
     private bool barsShown = true;
+    /// <summary>上下栏收起时指针也藏起来；这里记着藏没藏，好成对地显示回来。</summary>
+    private bool cursorHidden;
+    /// <summary>上次指针的位置：藏指针时系统可能补发一次“移动”，位置没变的不算动了。</summary>
+    private Windows.Foundation.Point lastPointer;
     private bool overBar;
     private int openFlyouts;
     private bool seeking;
@@ -54,6 +58,14 @@ public sealed partial class PlayerView : UserControl
     public PlayerView()
     {
         InitializeComponent();
+        // 离开播放页时指针一定要显示回来。
+        RegisterPropertyChangedCallback(VisibilityProperty, (_, _) =>
+        {
+            if (Visibility != Visibility.Visible)
+            {
+                HideCursor(false);
+            }
+        });
         tap.Interval = TimeSpan.FromMilliseconds(GetDoubleClickTime());
         tap.Tick += (_, _) =>
         {
@@ -313,6 +325,7 @@ public sealed partial class PlayerView : UserControl
         Send(new Command.Seek(Seek.Value));
     }
 
+    /// <summary>显示或收起上下栏；收起时（沉浸）指针也藏起来，一动就回来。</summary>
     private void ShowBars(bool shown)
     {
         barsShown = shown;
@@ -320,6 +333,47 @@ public sealed partial class PlayerView : UserControl
         {
             bar.Opacity = shown ? 1 : 0;
             bar.IsHitTestVisible = shown;
+        }
+        HideCursor(!shown);
+    }
+
+    /// <summary>
+    /// 藏起或显示指针（原来上下栏收起时只是把栏变透明，指针一直在：沉浸时指针不藏的原因）。
+    /// 指针归 WinUI 管，Win32 的 ShowCursor、SetCursor 不起作用（试过：计数变了，指针还在），
+    /// 所以换成一个透明的光标，显示时换回默认。
+    /// </summary>
+    private void HideCursor(bool hide)
+    {
+        if (hide == cursorHidden)
+        {
+            return;
+        }
+        cursorHidden = hide;
+        ProtectedCursor = hide ? Blank : null;
+    }
+
+    private static InputCursor? blank;
+
+    /// <summary>
+    /// 透明光标：引擎 nkuplay_ffi.dll 里名叫 BLANK 的资源（见 resources/cursor）。
+    /// exe 的资源归 Windows App SDK 生成的清单管，放不进去。取不到时为空（不藏）。
+    /// </summary>
+    private static InputCursor? Blank
+    {
+        get
+        {
+            if (blank is null)
+            {
+                try
+                {
+                    blank = InputDesktopNamedResourceCursor.CreateFromModule("nkuplay_ffi.dll", "BLANK");
+                }
+                catch (Exception)
+                {
+                    return null;
+                }
+            }
+            return blank;
         }
     }
 
@@ -332,7 +386,16 @@ public sealed partial class PlayerView : UserControl
         }
     }
 
-    private void OnPointerMoved(object sender, PointerRoutedEventArgs e) => Active();
+    private void OnPointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        var at = e.GetCurrentPoint(Root).Position;
+        if (at == lastPointer)
+        {
+            return;
+        }
+        lastPointer = at;
+        Active();
+    }
 
     private void OnBarEntered(object sender, PointerRoutedEventArgs e) => overBar = true;
 

@@ -11,6 +11,7 @@ nkuplay-protocol.workspace = true
 nkuplay-mpv.workspace = true
 nkuplay-dandanplay.workspace = true
 nkuplay-danmaku.workspace = true
+nkuplay-bangumi.workspace = true
 # 取今天是星期几、属于哪一季。
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # 新番列表、弹幕和媒体库的缓存文件。
@@ -30,3 +31,7 @@ windows = { version = "0.62", features = [
     "Win32_System_LibraryLoader",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+# 把 Bangumi 的令牌存进系统的凭据管理器。
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3", features = ["windows-native"] }

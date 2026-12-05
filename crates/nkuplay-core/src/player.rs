@@ -1330,7 +1330,7 @@ impl NkuplayEngine {
 }
 
 /// 弹弹play 剧集名开头的集数：“第7话 …”是 7。
-fn episode_number(title: &str) -> Option<u32> {
+pub(crate) fn episode_number(title: &str) -> Option<u32> {
     let rest = title.trim().strip_prefix('第')?;
     let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
     digits.parse().ok()

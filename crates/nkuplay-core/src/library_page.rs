@@ -189,6 +189,7 @@ impl NkuplayEngine {
             .map(|episode| episode.url.clone())
             .collect();
         let now = unix_now();
+        self.account_finished(&urls);
         for url in urls {
             let duration = self
                 .library

@@ -450,7 +450,7 @@ pub struct DetailEpisode {
     pub source: MediaSource,
     /// 看了百分之几；没看过为 0。
     pub percent: i64,
-    /// 看完了（播到 90% 以上）。
+    /// 看完了（播到了结尾）。
     pub finished: bool,
     /// “继续”指向这一集。
     pub current: bool,
@@ -714,6 +714,36 @@ choice! {
         Danmaku => ("Danmaku", "弹幕"),
         Keys => ("Shortcuts", "快捷键"),
     }
+}
+
+choice! {
+    /// Bangumi 账号登录到哪一步了。
+    pub enum AccountPhase {
+        SignedOut => ("Signed out", "未登录"),
+        /// 浏览器里正在授权（OAuth）。
+        Authorizing => ("Authorizing", "授权中"),
+        /// 正在用令牌登录。
+        Checking => ("Signing in", "登录中"),
+        SignedIn => ("Signed in", "已登录"),
+    }
+}
+
+/// 登录后“观看记录”里的一部番：Bangumi 上在看的条目，最近改动的在前。
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct WatchingShow {
+    /// Bangumi 的条目编号。
+    pub id: i64,
+    pub title: String,
+    pub poster: MediaSource,
+    pub has_poster: bool,
+    /// 最后一次改动：“今天 20:00”“11月24日”。
+    pub when: String,
+    /// 看了几话、一共几话（不知道时是 0）。
+    pub watched: i64,
+    pub total: i64,
+    /// 进度条画多长，0 到 1。
+    pub bar: f64,
 }
 
 choice! {
@@ -997,6 +1027,20 @@ pub struct State {
     /// 各站评分，按网站分组。
     pub detail_scores: Vec<DetailScoreSite>,
     pub detail_facts: Vec<DetailFact>,
+    // ——Bangumi 账号——
+    pub account_phase: AccountPhase,
+    /// 这个构建能用 OAuth 登录（有 Bangumi 应用的凭证）；没有时只能用令牌。
+    pub account_oauth: bool,
+    /// 昵称和头像；没登录时为空。
+    pub account_name: String,
+    pub account_avatar: MediaSource,
+    pub account_has_avatar: bool,
+    /// 上次同步完的时候：“今天 20:05”；没同步过为空。
+    pub account_synced: String,
+    pub account_syncing: bool,
+    /// 登录或同步出的问题，给用户看的一句话；没有时为空。
+    pub account_problem: String,
+    pub account_watching: Vec<WatchingShow>,
     // ——设置（存在硬盘上）——
     pub appearance: Appearance,
     pub start_page: Page,
@@ -1224,6 +1268,24 @@ commands! {
 
     /// 不用背景图，回到白底。
     ClearBackground => fn clear_background();
+
+    /// 用 Bangumi 的 OAuth 登录：打开浏览器授权，授权完自动回来。
+    SignIn => fn sign_in();
+
+    /// 不等浏览器授权了。
+    CancelSignIn => fn cancel_sign_in();
+
+    /// 用 next.bgm.tv 生成的令牌登录。
+    SignInWithToken => fn sign_in_with_token(token: String);
+
+    /// 在浏览器里打开 next.bgm.tv 生成令牌的那一页。
+    OpenTokenPage => fn open_token_page();
+
+    /// 退出登录：忘掉令牌和同步下来的记录（本机的观看进度不动）。
+    SignOut => fn sign_out();
+
+    /// 马上和 Bangumi 同步一次。
+    SyncAccount => fn sync_account();
 
     /// 顶栏显示或不显示这一页；至少留一页。
     ShowPage => fn show_page(page: Page, on: bool);

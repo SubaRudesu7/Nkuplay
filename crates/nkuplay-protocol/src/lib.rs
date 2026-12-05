@@ -450,7 +450,7 @@ pub struct DetailEpisode {
     pub source: MediaSource,
     /// 看了百分之几；没看过为 0。
     pub percent: i64,
-    /// 看完了（播到 90% 以上）。
+    /// 看完了（播到了结尾）。
     pub finished: bool,
     /// “继续”指向这一集。
     pub current: bool,

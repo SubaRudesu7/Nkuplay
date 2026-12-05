@@ -3411,7 +3411,11 @@ mod tests {
         // 看完第 10 集：“继续”指向第 11 集。
         engine.open_file(tenth).unwrap();
         let opened = engine.playing.as_ref().unwrap().1;
+        // 播到 97% 还不算看完，播到结尾才算。
         played_to(&mut engine, 1_400_000, Some(1_440_000));
+        engine.record_progress_at(opened + RECORD_AFTER);
+        assert!(!engine.state.detail_episodes[0].finished);
+        played_to(&mut engine, 1_437_000, Some(1_440_000));
         engine.record_progress_at(opened + RECORD_AFTER);
         assert!(engine.state.detail_episodes[0].finished);
         assert_eq!(engine.state.detail_resume, eleventh);

@@ -137,11 +137,15 @@ pub struct Watched {
     pub at: u64,
 }
 
+/// 离结尾不到这么多（毫秒）就算播到了结尾：播放器停在最后时报的位置比总时长差一点。
+const END_SLACK_MS: i64 = 5_000;
+
 impl Watched {
-    /// 播到 90% 以上算看完。
+    /// 播到结尾才算看完（用户定的：不是播到 90%）；标记为看完的记成播到了最后。
     pub fn finished(&self) -> bool {
+        // 很短的视频按总时长的 1% 算，免得一开始就算看完。
         self.duration_ms > 0
-            && self.position_ms.saturating_mul(10) >= self.duration_ms.saturating_mul(9)
+            && self.duration_ms - self.position_ms <= END_SLACK_MS.min(self.duration_ms / 100)
     }
 
     /// 看了百分之几，0 到 100。
@@ -746,14 +750,17 @@ mod tests {
     }
 
     #[test]
-    fn progress_is_kept_per_video_and_ninety_percent_counts_as_finished() {
+    fn progress_is_kept_per_video_and_only_the_end_counts_as_finished() {
         let mut library = Library::default();
         assert!(!library.record("file:///a.mkv", 0, 1_000, 1));
         assert!(!library.record("file:///a.mkv", 500, 0, 1));
-        assert!(library.record("file:///a.mkv", 400, 1_000, 1));
+        assert!(library.record("file:///a.mkv", 400_000, 1_000_000, 1));
         let watched = library.progress["file:///a.mkv"];
         assert_eq!((watched.percent(), watched.finished()), (40, false));
-        library.record("file:///a.mkv", 900, 1_000, 2);
+        // 播到 99% 还不算，停在最后（差一点点）才算。
+        library.record("file:///a.mkv", 990_000, 1_000_000, 2);
+        assert!(!library.progress["file:///a.mkv"].finished());
+        library.record("file:///a.mkv", 999_200, 1_000_000, 2);
         assert!(library.progress["file:///a.mkv"].finished());
         // 超过总时长的位置按总时长记。
         library.record("file:///b.mkv", 5_000, 1_000, 3);

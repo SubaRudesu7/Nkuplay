@@ -40,16 +40,20 @@ public sealed partial class MainWindow : Window
     /// <summary>打开着的设置页或账号页。</summary>
     private TopPanel panel = TopPanel.None;
     private State? state;
-    /// <summary>页面胶囊现在是不是压在新番时间表的亚克力上（选中色不一样，要重建）。</summary>
-    private bool navGlass;
-    /// <summary>页面胶囊现在套的是哪种样子（普通、时间表的玻璃、媒体库的浅灰），换了要重建。</summary>
-    private string navLook = "";
+    /// <summary>页面胶囊按哪种主题配的色（浅色、深色），换了要重建。</summary>
+    private ElementTheme navTheme = ElementTheme.Default;
+    /// <summary>现在显示的背景图地址。</summary>
+    private string background = "";
 
     public MainWindow()
     {
         InitializeComponent();
-        // 媒体库上标题栏的颜色按深浅色在代码里定，换主题时重算。
-        Root.ActualThemeChanged += (_, _) => UpdateTitleBar();
+        // 标题栏和底的颜色按深浅色在代码里定，换主题时重算。
+        Root.ActualThemeChanged += (_, _) =>
+        {
+            UpdateTitleBar();
+            PaintBackdrop();
+        };
         ExtendsContentIntoTitleBar = true;
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
         SetTitleBar(TitleDrag);
@@ -69,7 +73,11 @@ public sealed partial class MainWindow : Window
             // 全屏进出、标题栏收起展开以后窗口按钮的宽度会变，重新量一次。
             DispatcherQueue.TryEnqueue(FitCaptionInset);
         };
-        Root.Loaded += (_, _) => FitCaptionInset();
+        Root.Loaded += (_, _) =>
+        {
+            FitCaptionInset();
+            PaintBackdrop();
+        };
         Root.SizeChanged += (_, _) => FitCaptionInset();
 
         try
@@ -182,6 +190,7 @@ public sealed partial class MainWindow : Window
             _ => ElementTheme.Default,
         };
         Player.Visibility = state.HasVideo ? Visibility.Visible : Visibility.Collapsed;
+        ShowBackground(state.Background);
         UpdateDrag();
         UpdateTitleBar();
         ShowPage();
@@ -222,90 +231,16 @@ public sealed partial class MainWindow : Window
 
     private void OnClosePanel(object sender, RoutedEventArgs e) => ShowPanel(TopPanel.None);
 
-    /// <summary>
-    /// 标题栏的样子：在播放页上（窗口按钮用白色）、新番时间表上（深色玻璃），
-    /// 首页和媒体库上（浅灰胶囊，定稿 lib2-a），其他页面是普通的样子。
-    /// </summary>
+    /// <summary>标题栏的样子：页面胶囊按主题配色；在播放页上窗口按钮用白色。</summary>
     private void UpdateTitleBar()
     {
-        var video = Player.Visibility == Visibility.Visible;
-        var page = !video && Details.Visibility != Visibility.Visible && panel == TopPanel.None;
-        var glass = shown == Page.Schedule && page;
-        var library = shown is Page.Library or Page.Home && page;
-        TitleBar.RequestedTheme = glass ? ElementTheme.Dark : ElementTheme.Default;
-        Glass(glass);
-        LibraryBar(library);
-        CaptionOverVideo(video || glass);
-        UpdateCaption();
-    }
-
-    /// <summary>
-    /// 新番时间表上的标题栏：页面胶囊和“登录”各包在一颗深色亚克力胶囊里，设置按钮没有底；
-    /// 选中的页面是 20% 的白底白字。
-    /// </summary>
-    private void Glass(bool on)
-    {
-        NavCapsule.Padding = new Thickness(on ? 3 : 0);
-        AccountButton.Height = on ? 34 : 32;
-        AccountButton.Padding = new Thickness(on ? 14 : 12, 0, on ? 14 : 12, 0);
-        AccountButton.CornerRadius = new CornerRadius(on ? 17 : 16);
-        SettingsButton.Opacity = on ? 0.7 : 1;
-        if (on)
+        var theme = Root.ActualTheme;
+        SettingsButton.Foreground = new SolidColorBrush(theme == ElementTheme.Dark
+            ? Windows.UI.Color.FromArgb(0xFF, 0xC5, 0xC5, 0xC5)
+            : Windows.UI.Color.FromArgb(0xFF, 0x42, 0x42, 0x45));
+        if (theme != navTheme)
         {
-            var glass = (Brush)Application.Current.Resources["GlassDark"];
-            var rim = new SolidColorBrush(Windows.UI.Color.FromArgb(0x1A, 0xFF, 0xFF, 0xFF));
-            var clear = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-            NavCapsule.Background = glass;
-            NavCapsule.BorderBrush = rim;
-            AccountButton.Background = glass;
-            AccountButton.BorderBrush = rim;
-            SettingsButton.Background = clear;
-            SettingsButton.BorderBrush = clear;
-        }
-        else
-        {
-            NavCapsule.Background = null;
-            NavCapsule.BorderBrush = null;
-            // 清掉才回到按钮样式里的底色。
-            AccountButton.ClearValue(Control.BackgroundProperty);
-            AccountButton.ClearValue(Control.BorderBrushProperty);
-            SettingsButton.ClearValue(Control.BackgroundProperty);
-            SettingsButton.ClearValue(Control.BorderBrushProperty);
-        }
-        navGlass = on;
-    }
-
-    /// <summary>
-    /// 媒体库上的标题栏（定稿 design/library/lib2-a.png）：选中的页面是 6% 的黑底（深色 10% 的白）、字加粗，
-    /// “登录”是 5% 的黑底（深色 8% 的白）没有边，设置按钮没有底、图标灰色。
-    /// </summary>
-    private void LibraryBar(bool on)
-    {
-        var dark = Root.ActualTheme == ElementTheme.Dark;
-        if (on)
-        {
-            var clear = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-            AccountButton.Background = new SolidColorBrush(dark ? Windows.UI.Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF) : Windows.UI.Color.FromArgb(0x0D, 0, 0, 0));
-            AccountButton.BorderBrush = clear;
-            SettingsButton.Background = clear;
-            SettingsButton.BorderBrush = clear;
-            SettingsButton.Foreground = new SolidColorBrush(dark ? Windows.UI.Color.FromArgb(0xFF, 0xC5, 0xC5, 0xC5) : Windows.UI.Color.FromArgb(0xFF, 0x6E, 0x6E, 0x73));
-        }
-        else if (!navGlass)
-        {
-            AccountButton.ClearValue(Control.BackgroundProperty);
-            AccountButton.ClearValue(Control.BorderBrushProperty);
-            SettingsButton.ClearValue(Control.BackgroundProperty);
-            SettingsButton.ClearValue(Control.BorderBrushProperty);
-        }
-        if (!on)
-        {
-            SettingsButton.ClearValue(Control.ForegroundProperty);
-        }
-        var look = navGlass ? "glass" : on ? (dark ? "library-dark" : "library") : "";
-        if (look != navLook)
-        {
-            navLook = look;
+            navTheme = theme;
             // 胶囊的选中色在模板套上时就定了，换了要重建。
             navPages = [];
             if (state is not null)
@@ -313,7 +248,42 @@ public sealed partial class MainWindow : Window
                 UpdateNav(state);
             }
         }
-        MarkPills();
+        CaptionOverVideo(Player.Visibility == Visibility.Visible);
+        UpdateCaption();
+    }
+
+    /// <summary>三页共用的底：没选图时是白底（深色 #202020），选了图时顶上一条渐变托住标题栏。</summary>
+    private void PaintBackdrop()
+    {
+        var dark = Root.ActualTheme == ElementTheme.Dark;
+        var ground = dark ? Windows.UI.Color.FromArgb(0xFF, 0x20, 0x20, 0x20) : Windows.UI.Color.FromArgb(0xFF, 0xFB, 0xFB, 0xFD);
+        BackPlain.Background = new SolidColorBrush(ground);
+        var top = ground;
+        top.A = 0xCC;
+        var clear = ground;
+        clear.A = 0;
+        BackFade.Background = new LinearGradientBrush
+        {
+            StartPoint = new Windows.Foundation.Point(0, 0),
+            EndPoint = new Windows.Foundation.Point(0, 1),
+            GradientStops =
+            {
+                new GradientStop { Color = top, Offset = 0 },
+                new GradientStop { Color = clear, Offset = 1 },
+            },
+        };
+    }
+
+    /// <summary>换背景图；地址是空的就回到白底。</summary>
+    private void ShowBackground(string url)
+    {
+        if (url == background)
+        {
+            return;
+        }
+        background = url;
+        BackImage.Source = url == "" ? null : new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(url));
+        BackFade.Visibility = url == "" ? Visibility.Collapsed : Visibility.Visible;
     }
 
     /// <summary>播放页开着时，按键都先交给它（快捷键不管焦点在哪个按钮上）。</summary>
@@ -410,33 +380,18 @@ public sealed partial class MainWindow : Window
                     Style = (Style)Application.Current.Resources["NavPill"],
                     Tag = page,
                 };
-                if (navLook.StartsWith("library"))
-                {
-                    var dark = navLook == "library-dark";
-                    var fill = dark ? Windows.UI.Color.FromArgb(0x1A, 0xFF, 0xFF, 0xFF) : Windows.UI.Color.FromArgb(0x0F, 0, 0, 0);
-                    var hover = dark ? Windows.UI.Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF) : Windows.UI.Color.FromArgb(0x16, 0, 0, 0);
-                    var text = new SolidColorBrush(dark ? Microsoft.UI.Colors.White : Windows.UI.Color.FromArgb(0xFF, 0x1D, 0x1D, 0x1F));
-                    pill.Resources["ToggleButtonBackgroundChecked"] = new SolidColorBrush(fill);
-                    pill.Resources["ToggleButtonBackgroundCheckedPointerOver"] = new SolidColorBrush(hover);
-                    pill.Resources["ToggleButtonBackgroundCheckedPressed"] = new SolidColorBrush(fill);
-                    pill.Resources["ToggleButtonForegroundChecked"] = text;
-                    pill.Resources["ToggleButtonForegroundCheckedPointerOver"] = text;
-                    pill.Resources["ToggleButtonForegroundCheckedPressed"] = text;
-                    pill.Resources["ToggleButtonBorderBrushChecked"] = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-                    pill.Foreground = text;
-                }
-                else if (navGlass)
-                {
-                    var white = Windows.UI.Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF);
-                    pill.Resources["ToggleButtonBackgroundChecked"] = new SolidColorBrush(Windows.UI.Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF));
-                    pill.Resources["ToggleButtonBackgroundCheckedPointerOver"] = new SolidColorBrush(Windows.UI.Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF));
-                    pill.Resources["ToggleButtonBackgroundCheckedPressed"] = new SolidColorBrush(Windows.UI.Color.FromArgb(0x26, 0xFF, 0xFF, 0xFF));
-                    pill.Resources["ToggleButtonForegroundChecked"] = new SolidColorBrush(white);
-                    pill.Resources["ToggleButtonForegroundCheckedPointerOver"] = new SolidColorBrush(white);
-                    pill.Resources["ToggleButtonForegroundCheckedPressed"] = new SolidColorBrush(white);
-                    pill.Resources["ToggleButtonBorderBrushChecked"] = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-                    pill.Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(0xCC, 0xFF, 0xFF, 0xFF));
-                }
+                // 玻璃胶囊里：选中的是 90% 的白底黑字（深色是 20% 的白底白字），没选中的字是 #424245（深色 82% 的白）。
+                var dark = navTheme == ElementTheme.Dark;
+                byte on = dark ? (byte)0x33 : (byte)0xE6;
+                var text = new SolidColorBrush(dark ? Microsoft.UI.Colors.White : Windows.UI.Color.FromArgb(0xFF, 0x1D, 0x1D, 0x1F));
+                pill.Resources["ToggleButtonBackgroundChecked"] = new SolidColorBrush(Windows.UI.Color.FromArgb(on, 0xFF, 0xFF, 0xFF));
+                pill.Resources["ToggleButtonBackgroundCheckedPointerOver"] = new SolidColorBrush(Windows.UI.Color.FromArgb((byte)(on * 0.85), 0xFF, 0xFF, 0xFF));
+                pill.Resources["ToggleButtonBackgroundCheckedPressed"] = new SolidColorBrush(Windows.UI.Color.FromArgb((byte)(on * 0.7), 0xFF, 0xFF, 0xFF));
+                pill.Resources["ToggleButtonForegroundChecked"] = text;
+                pill.Resources["ToggleButtonForegroundCheckedPointerOver"] = text;
+                pill.Resources["ToggleButtonForegroundCheckedPressed"] = text;
+                pill.Resources["ToggleButtonBorderBrushChecked"] = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+                pill.Foreground = new SolidColorBrush(dark ? Windows.UI.Color.FromArgb(0xD1, 0xFF, 0xFF, 0xFF) : Windows.UI.Color.FromArgb(0xFF, 0x42, 0x42, 0x45));
                 pill.Click += (_, _) =>
                 {
                     shown = page;
@@ -448,13 +403,13 @@ public sealed partial class MainWindow : Window
         MarkPills();
     }
 
-    /// <summary>选中现在这一页的胶囊；媒体库上选中的那颗字加粗。</summary>
+    /// <summary>选中现在这一页的胶囊，字加粗。</summary>
     private void MarkPills()
     {
         foreach (var pill in Nav.Children.OfType<ToggleButton>())
         {
             pill.IsChecked = (Page)pill.Tag == shown;
-            pill.FontWeight = navLook.StartsWith("library") && pill.IsChecked == true
+            pill.FontWeight = pill.IsChecked == true
                 ? Microsoft.UI.Text.FontWeights.SemiBold
                 : Microsoft.UI.Text.FontWeights.Normal;
         }

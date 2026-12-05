@@ -138,13 +138,13 @@ public sealed partial class LibraryView : UserControl
     // ——顶上的分段控件——
 
     /// <summary>
-    /// 全部、在看、没看、看完，后面灰字是数量；每段最少 96 宽。选中的一段下面垫一块白色（深色是灰色）、带阴影的圆角块，
-    /// 字加粗。分段本身没有底色。
+    /// 全部、在看、没看、看完，后面灰字是数量；每段最少 96 宽。选中的一段下面垫一块白色（深色是灰色）、带阴影的胶囊，
+    /// 字加粗。分段本身没有底色，外面是玻璃胶囊。
     /// </summary>
     private void UpdateFilters(State state)
     {
         var at = Array.IndexOf(FilterOrder, state.LibraryFilter);
-        var thumb = Segments(Filters, FilterOrder.Length, 7, 8, 3, ActualTheme == ElementTheme.Dark ? 0.3f : 0.12f);
+        var thumb = Segments(Filters, FilterOrder.Length, 16, 6, 2, ActualTheme == ElementTheme.Dark ? 0.3f : 0.1f);
         Grid.SetColumn(thumb, Math.Max(at, 0));
         for (var i = 0; i < FilterOrder.Length; i++)
         {
@@ -225,7 +225,7 @@ public sealed partial class LibraryView : UserControl
                 Background = clear,
                 BorderThickness = new Thickness(0),
                 CornerRadius = new CornerRadius(radius),
-                Padding = filters ? new Thickness(14, 6, 14, 6) : new Thickness(0, 5, 0, 5),
+                Padding = filters ? new Thickness(14, 7, 14, 7) : new Thickness(0, 5, 0, 5),
                 MinWidth = filters ? 96 : 0,
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Center,

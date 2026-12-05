@@ -1000,6 +1000,8 @@ pub struct State {
     // ——设置（存在硬盘上）——
     pub appearance: Appearance,
     pub start_page: Page,
+    /// 首页、媒体库、新番时间表共用的背景图（本地文件的地址）；没选时为空，用白底。
+    pub background: String,
     /// 顶栏的页面，按顺序；关着的也在里面。
     pub nav: Vec<NavItem>,
     /// 顶栏上显示的页面（开着的那些）。
@@ -1216,6 +1218,12 @@ commands! {
     SetAppearance => fn set_appearance(appearance: Appearance);
 
     SetStartPage => fn set_start_page(page: Page);
+
+    /// 用 `image` 这张图当首页、媒体库、新番时间表的背景（存一份副本，原图挪走了也还在）。
+    SetBackground => fn set_background(image: MediaSource);
+
+    /// 不用背景图，回到白底。
+    ClearBackground => fn clear_background();
 
     /// 顶栏显示或不显示这一页；至少留一页。
     ShowPage => fn show_page(page: Page, on: bool);

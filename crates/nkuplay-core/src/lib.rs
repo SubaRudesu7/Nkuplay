@@ -599,6 +599,7 @@ impl NkuplayEngine {
                 // 设置的值在 `publish_settings` 里填。
                 appearance: Appearance::System,
                 start_page: Page::Home,
+                background: String::new(),
                 nav: Vec::new(),
                 nav_shown: Vec::new(),
                 resume: true,
@@ -2092,6 +2093,19 @@ impl nkuplay_protocol::Commands for NkuplayEngine {
         Ok(())
     }
 
+    fn set_background(&mut self, image: MediaSource) -> Result<(), CommandError> {
+        let stored = self.keep_background(&image.url)?;
+        self.forget_background();
+        self.edit_settings(|s| s.background = stored.to_string_lossy().into_owned());
+        Ok(())
+    }
+
+    fn clear_background(&mut self) -> Result<(), CommandError> {
+        self.forget_background();
+        self.edit_settings(|s| s.background.clear());
+        Ok(())
+    }
+
     fn show_page(&mut self, page: Page, on: bool) -> Result<(), CommandError> {
         self.edit_settings(|s| s.show_page(&page, on));
         Ok(())
@@ -2540,9 +2554,10 @@ mod tests {
     use super::*;
     use crate::danmaku::tests::FakeApi;
     use crate::playback::tests::Call;
+    use nkuplay_protocol::file_url;
     use nkuplay_protocol::{Commands, Engine};
     use std::io::Write;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::sync::Mutex;
     use std::sync::atomic::Ordering;
 
@@ -3074,6 +3089,41 @@ mod tests {
         assert_eq!(engine.state.detail_resume, second);
         engine.mark_watched().unwrap();
         assert!(engine.state.detail_episodes[1].finished);
+    }
+
+    #[test]
+    fn a_background_is_copied_in_and_the_old_copy_is_removed() {
+        let data = Scratch::named("background-data");
+        let picture = Video::named("background.jpg");
+        let mut engine = NkuplayEngine::new(
+            None,
+            no_sources(),
+            library::Store::new(Some(data.0.clone())),
+            today(),
+            at_once,
+        );
+        assert_eq!(engine.state.background, "");
+        engine.set_background(picture.source()).unwrap();
+        let first = engine.settings.background.clone();
+        assert!(Path::new(&first).starts_with(data.0.join("backgrounds")));
+        assert_eq!(std::fs::read(&first).unwrap(), b"background.jpg");
+        assert_eq!(engine.state.background, file_url(Path::new(&first)));
+        // 换一张：旧副本删掉，用户的原图不动。
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        engine.set_background(picture.source()).unwrap();
+        assert!(!Path::new(&first).exists());
+        assert!(picture.0.exists());
+        engine.clear_background().unwrap();
+        assert_eq!(engine.state.background, "");
+        assert_eq!(
+            std::fs::read_dir(data.0.join("backgrounds"))
+                .unwrap()
+                .count(),
+            0
+        );
+        // 不是图片的不收。
+        let video = Video::named("background-not.mkv");
+        assert!(engine.set_background(video.source()).is_err());
     }
 
     /// 详情来自假弹弹play、剧照来自假 TMDB 的引擎。

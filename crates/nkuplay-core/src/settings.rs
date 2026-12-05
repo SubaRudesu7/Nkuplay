@@ -19,6 +19,8 @@ const FILE: &str = "settings.json";
 pub struct Settings {
     pub appearance: String,
     pub start_page: String,
+    /// 背景图副本的路径；空的是没选。
+    pub background: String,
     /// 顶栏的页面，按顺序，各自开没开。
     pub nav: Vec<(String, bool)>,
     pub resume: bool,
@@ -64,6 +66,7 @@ impl Default for Settings {
         Self {
             appearance: "system".into(),
             start_page: "home".into(),
+            background: String::new(),
             nav: PAGES.iter().map(|page| (page.to_string(), true)).collect(),
             resume: true,
             auto_fullscreen: false,

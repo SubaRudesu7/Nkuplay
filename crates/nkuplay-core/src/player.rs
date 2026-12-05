@@ -12,7 +12,13 @@ use nkuplay_protocol::{
     BarStay, CommandError, DanmakuLine, DanmakuStatus, Effect, HoldRate, InfoRow, Link, MatchAnime,
     MatchEpisode, MediaSource, NavItem, PlayEpisode, SeekStep, SubtitleRow, Word,
 };
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+
+/// 背景图副本放在数据文件夹的这个子文件夹里。
+const BACKGROUNDS: &str = "backgrounds";
+/// 能当背景的图片。
+const BACKGROUND_TYPES: [&str; 5] = ["jpg", "jpeg", "png", "bmp", "webp"];
 
 /// 弹幕热度分几段。
 const HEAT_BINS: usize = 120;
@@ -352,6 +358,11 @@ impl NkuplayEngine {
         let state = &mut self.state;
         state.appearance = settings::appearance_of(&s.appearance);
         state.start_page = settings::page_of(&s.start_page);
+        // 副本被删了就当没选。
+        state.background = Some(Path::new(&s.background))
+            .filter(|path| !s.background.is_empty() && path.is_file())
+            .map(nkuplay_protocol::file_url)
+            .unwrap_or_default();
         state.nav = s
             .nav
             .iter()
@@ -519,6 +530,50 @@ impl NkuplayEngine {
     pub(crate) fn edit_settings(&mut self, edit: impl FnOnce(&mut Settings)) {
         edit(&mut self.settings);
         self.settings_changed();
+    }
+
+    /// 把背景图复制进数据文件夹的 `backgrounds` 里，返回副本的路径。每次换一个新名字：
+    /// 界面按地址缓存图片，同名会还显示旧的。没有数据文件夹时（测试）直接用原图。
+    pub(crate) fn keep_background(&self, url: &str) -> Result<PathBuf, CommandError> {
+        let path = nkuplay_protocol::file_path(url).ok_or_else(|| {
+            CommandError::new("invalid_url", format!("`{url}` is not a local file URL"))
+        })?;
+        let extension = path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .map(str::to_ascii_lowercase)
+            .filter(|extension| BACKGROUND_TYPES.contains(&extension.as_str()))
+            .ok_or_else(|| {
+                CommandError::new(
+                    "not_an_image",
+                    format!("{} is not a picture", path.display()),
+                )
+            })?;
+        let Some(folder) = &self.settings_folder else {
+            return Ok(path);
+        };
+        let folder = folder.join(BACKGROUNDS);
+        let unavailable = |error: std::io::Error| {
+            CommandError::new("source_unavailable", format!("{}: {error}", path.display()))
+        };
+        std::fs::create_dir_all(&folder).map_err(unavailable)?;
+        let millis = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_millis());
+        let stored = folder.join(format!("{millis}.{extension}"));
+        std::fs::copy(&path, &stored).map_err(unavailable)?;
+        Ok(stored)
+    }
+
+    /// 删掉现在用的背景图副本（只删数据文件夹里的，不碰用户自己的文件）。
+    pub(crate) fn forget_background(&self) {
+        let Some(folder) = &self.settings_folder else {
+            return;
+        };
+        let current = Path::new(&self.settings.background);
+        if !self.settings.background.is_empty() && current.starts_with(folder.join(BACKGROUNDS)) {
+            let _ = std::fs::remove_file(current);
+        }
     }
 
     pub(crate) fn open_link_at(&mut self, link: &Link) -> Result<(), CommandError> {

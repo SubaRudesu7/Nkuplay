@@ -1,4 +1,4 @@
-//! 用真实接口试一下：`cargo run -p nkuplay-bangumi --example check -- <条目编号>` 列出正片；
+//! 用真实接口试一下：`cargo run -p nkuplay-bangumi --example bgm_check -- <条目编号>` 列出正片；
 //! 设了环境变量 `BANGUMI_TOKEN` 时再读这个令牌的用户和“在看”。
 
 use nkuplay_bangumi::{Client, CollectionType};

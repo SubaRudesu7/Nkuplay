@@ -3,50 +3,26 @@
     x:Class="Nkuplay.Views.ScheduleView"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-    RequestedTheme="Dark">
+    xmlns:host="using:Nkuplay.Host">
 
-    <!-- 新番时间表（定稿 design/schedule/glass-x2.png）：选中那天和后一天的海报拼成墙垫在底下，压暗；
-         左上是日期和星期，左边是那天的列表，右边窄栏是后一天的前几部。列表、星期、窄栏是调淡的深色亚克力。 -->
-    <Grid x:Name="Root" Background="#FF111111" SizeChanged="OnSized">
-        <!-- 海报墙：6 列，每张 248×351，往外多出 20。 -->
-        <Canvas x:Name="Wall" Margin="-20" />
-        <!-- 压暗：顶上 120 更暗，左边更暗，整体再压一层。 -->
-        <Border Background="#2E000000" />
-        <Border>
-            <Border.Background>
-                <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-                    <GradientStop Color="#99000000" Offset="0" />
-                    <GradientStop Color="#40000000" Offset="0.65" />
-                    <GradientStop Color="#40000000" Offset="1" />
-                </LinearGradientBrush>
-            </Border.Background>
-        </Border>
-        <Border Height="120" VerticalAlignment="Top">
-            <Border.Background>
-                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                    <GradientStop Color="#8C000000" Offset="0" />
-                    <GradientStop Color="#00000000" Offset="1" />
-                </LinearGradientBrush>
-            </Border.Background>
-        </Border>
-
+    <!-- 新番时间表（版式 design/schedule/glass-x2.png，材质 glass-x2-custom-plain.png）：底色（或用户的背景图）是主窗口垫的；
+         左上是日期和星期，左边是那天的列表，右边窄栏是后一天的前几部。星期、列表、窄栏是玻璃。
+         字和胶囊的颜色按深浅主题在代码里配。 -->
+    <Grid x:Name="Root" SizeChanged="OnSized">
         <!-- 左上：“12月4日 星期五”、大字“今天”、“17 部 · 3 部未播”。 -->
         <StackPanel Margin="56,80,0,0" HorizontalAlignment="Left" VerticalAlignment="Top">
-            <TextBlock x:Name="DateText" FontSize="14" FontWeight="SemiBold" Foreground="#BFFFFFFF" />
-            <Grid x:Name="TitleCell" Margin="0,2,0,0">
-                <TextBlock x:Name="DayTitle" FontSize="52" FontWeight="Bold" CharacterSpacing="-20" LineHeight="57"
-                           LineStackingStrategy="BlockLineHeight"
-                           FontFamily="Segoe UI Variable Display, Microsoft YaHei UI" />
-            </Grid>
-            <TextBlock x:Name="CountText" Margin="0,6,0,0" FontSize="14" Foreground="#CCFFFFFF" />
+            <TextBlock x:Name="DateText" FontSize="14" FontWeight="SemiBold" />
+            <TextBlock x:Name="DayTitle" Margin="0,2,0,0" FontSize="52" FontWeight="Bold" CharacterSpacing="-20" LineHeight="57"
+                       LineStackingStrategy="BlockLineHeight"
+                       FontFamily="Segoe UI Variable Display, Microsoft YaHei UI" />
+            <TextBlock x:Name="CountText" Margin="0,6,0,0" FontSize="14" />
         </StackPanel>
 
-        <!-- 星期切换：亚克力胶囊里一排，当天写“今天”，选中的是白底。 -->
-        <Border x:Name="DaysBox" Margin="56,226,0,0" HorizontalAlignment="Left" VerticalAlignment="Top"
-                Padding="4" CornerRadius="20" Background="{StaticResource GlassDark}"
-                BorderBrush="#1AFFFFFF" BorderThickness="1">
+        <!-- 星期切换：玻璃胶囊里一排，当天写“今天”，选中的是白底。 -->
+        <host:GlassBox x:Name="DaysBox" Margin="56,226,0,0" HorizontalAlignment="Left" VerticalAlignment="Top"
+                       Radius="20" Inner="3">
             <StackPanel x:Name="Days" Orientation="Horizontal" Spacing="2" />
-        </Border>
+        </host:GlassBox>
 
         <!-- 左边那天的列表；右边窄栏是后一天。 -->
         <Grid Margin="56,290,56,0" VerticalAlignment="Top">
@@ -55,28 +31,26 @@
                 <ColumnDefinition Width="24" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
-            <Border x:Name="ListBox" VerticalAlignment="Top" CornerRadius="22"
-                    Background="{StaticResource GlassDark}" BorderBrush="#1AFFFFFF" BorderThickness="1">
+            <host:GlassBox x:Name="ListBox" VerticalAlignment="Top" Radius="22">
                 <ScrollViewer x:Name="ListScroller" VerticalScrollBarVisibility="Auto">
                     <StackPanel x:Name="Rows" Padding="22,8,22,8" />
                 </ScrollViewer>
-            </Border>
-            <Border x:Name="NextBox" Grid.Column="2" VerticalAlignment="Top" CornerRadius="22" Padding="20,16,20,10"
-                    Background="{StaticResource GlassDark}" BorderBrush="#1AFFFFFF" BorderThickness="1">
+            </host:GlassBox>
+            <host:GlassBox x:Name="NextBox" Grid.Column="2" VerticalAlignment="Top" Radius="22" Inner="20,16,20,10">
                 <StackPanel>
                     <Button x:Name="NextHeader" Style="{StaticResource RowButton}" Click="OnNextDay"
                             Margin="-12,0,-12,0" Padding="12,0,12,0" CornerRadius="8">
                         <Grid>
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <TextBlock x:Name="NextTitle" FontSize="16" FontWeight="Bold" VerticalAlignment="Bottom" />
-                                <TextBlock x:Name="NextCount" FontSize="12" Foreground="#A6FFFFFF" VerticalAlignment="Bottom" Margin="0,0,0,2" />
+                                <TextBlock x:Name="NextCount" FontSize="12" VerticalAlignment="Bottom" Margin="0,0,0,2" />
                             </StackPanel>
                             <FontIcon Glyph="&#xE76C;" FontSize="10" HorizontalAlignment="Right" VerticalAlignment="Center" />
                         </Grid>
                     </Button>
                     <StackPanel x:Name="NextRows" />
                 </StackPanel>
-            </Border>
+            </host:GlassBox>
         </Grid>
     </Grid>
 </UserControl>

@@ -4,6 +4,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:views="using:Nkuplay.Views"
+    xmlns:host="using:Nkuplay.Host"
     Title="Nkuplay">
 
     <Window.SystemBackdrop>
@@ -17,11 +18,19 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
+        <!-- 首页、媒体库、新番时间表共用的底：白底 #fbfbfd（深色 #202020）；用户选了背景图时图铺满窗口、保持原色，
+             只在顶上 110 盖一条从 80% 的底色到透明的渐变托住标题栏。三页自己不画底色。 -->
+        <Grid x:Name="Backdrop" Grid.Row="0" Grid.RowSpan="2">
+            <Border x:Name="BackPlain" />
+            <Image x:Name="BackImage" Stretch="UniformToFill" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            <Border x:Name="BackFade" Height="110" VerticalAlignment="Top" Visibility="Collapsed" />
+        </Grid>
+
         <!-- 首页从窗口最上面开始：底色铺到标题栏下面，内容从标题栏下面开始。 -->
         <views:HomeView x:Name="Home" Grid.Row="0" Grid.RowSpan="2" />
-        <!-- 新番时间表也从窗口最上面开始：海报墙垫在标题栏下面。 -->
+        <!-- 新番时间表也从窗口最上面开始。 -->
         <views:ScheduleView x:Name="SchedulePage" Grid.Row="0" Grid.RowSpan="2" Visibility="Collapsed" />
-        <!-- 媒体库的底色也铺到标题栏下面，内容从标题栏下面开始。 -->
+        <!-- 媒体库也从窗口最上面开始，内容从标题栏下面开始。 -->
         <views:LibraryView x:Name="LibraryPage" Grid.Row="0" Grid.RowSpan="2" Visibility="Collapsed" />
 
         <!-- 别的页在标题栏下面。 -->
@@ -41,22 +50,26 @@
             </Grid.ColumnDefinitions>
             <TextBlock Grid.Column="0" Text="Nkuplay" FontSize="18" FontWeight="Bold"
                        VerticalAlignment="Center" Margin="30,0,24,0" />
-            <!-- 新番时间表上页面胶囊包在一颗深色亚克力胶囊里，别的页面这一层什么也不画。 -->
-            <Border x:Name="NavCapsule" Grid.Column="1" VerticalAlignment="Center" CornerRadius="17" BorderThickness="1">
+            <!-- 页面胶囊包在一颗玻璃胶囊里。 -->
+            <host:GlassBox x:Name="NavCapsule" Grid.Column="1" VerticalAlignment="Center" Radius="18" Inner="3">
                 <StackPanel x:Name="Nav" Orientation="Horizontal" Spacing="2" />
-            </Border>
+            </host:GlassBox>
             <Border x:Name="TitleDrag" Grid.Column="2" Background="Transparent" />
             <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center" Margin="0,0,16,0">
-                <!-- 登录还没做：点开是账号页的占位。 -->
-                <Button x:Name="AccountButton" AutomationProperties.Name="登录" Height="32" Padding="12,0" CornerRadius="16" Click="OnAccount">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <FontIcon Glyph="&#xE77B;" FontSize="14" />
-                        <TextBlock Text="登录" FontSize="13" />
-                    </StackPanel>
-                </Button>
+                <!-- 登录还没做：点开是账号页的占位。“登录”是一颗玻璃胶囊，设置按钮没有底。 -->
+                <host:GlassBox Radius="16" VerticalAlignment="Center">
+                    <Button x:Name="AccountButton" AutomationProperties.Name="登录" Height="32" Padding="13,0" CornerRadius="16"
+                            Background="Transparent" BorderThickness="0" Click="OnAccount">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon Glyph="&#xE77B;" FontSize="13" />
+                            <TextBlock Text="登录" FontSize="13" />
+                        </StackPanel>
+                    </Button>
+                </host:GlassBox>
                 <Button x:Name="SettingsButton" Width="32" Height="32" Padding="0" CornerRadius="16"
+                        Background="Transparent" BorderThickness="0"
                         ToolTipService.ToolTip="设置" AutomationProperties.Name="设置" Click="OnSettings">
-                    <FontIcon Glyph="&#xE713;" FontSize="16" />
+                    <FontIcon Glyph="&#xE713;" FontSize="14" />
                 </Button>
             </StackPanel>
         </Grid>

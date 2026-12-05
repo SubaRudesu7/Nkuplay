@@ -5,13 +5,12 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
     <!-- 首页（定稿 design/history/home-x3-acrylic.png，空的时候 home-x3-empty-b.png，条目菜单 home-x3-menu.png）：
-         素的浅底（和媒体库一样），左边大卡轮播媒体库的番，右边两张卡是最近播放的两部，下面“观看历史”是最近播放的最多 8 条（卡上那两部也在里面）。
+         白底（主窗口垫的，和媒体库、时间表一样，用户可以换成背景图；定稿 home-x3-custom-plain.png），左边大卡轮播媒体库的番，右边两张卡是最近播放的两部，下面“观看历史”是最近播放的最多 8 条（卡上那两部也在里面）。
          卡上的字是白字，直接压在画面下面往上渐隐的暗角上（照 home-x3.png）；没内容的卡是一块空的调淡浅色亚克力。 -->
     <UserControl.Resources>
         <ResourceDictionary>
             <ResourceDictionary.ThemeDictionaries>
                 <ResourceDictionary x:Key="Light">
-                    <SolidColorBrush x:Key="HomeBack" Color="#FFFBFBFD" />
                     <SolidColorBrush x:Key="HomeText" Color="#FF1D1D1F" />
                     <SolidColorBrush x:Key="HomeSub" Color="#FF86868B" />
                     <!-- 没内容的卡：和设置页一样的调淡浅色亚克力。 -->
@@ -29,7 +28,6 @@
                     <SolidColorBrush x:Key="HomeDanger" Color="#FFC42B1C" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Default">
-                    <SolidColorBrush x:Key="HomeBack" Color="#FF202020" />
                     <SolidColorBrush x:Key="HomeText" Color="#FFFFFFFF" />
                     <SolidColorBrush x:Key="HomeSub" Color="#FF98989D" />
                     <AcrylicBrush x:Key="HomeGlass" TintColor="#FF1C1C1C" TintOpacity="0" TintLuminosityOpacity="0.6" FallbackColor="#E61C1C1C" />
@@ -65,8 +63,8 @@
         </ResourceDictionary>
     </UserControl.Resources>
 
-    <!-- 整页铺底色，从窗口最上面开始；内容从标题栏下面开始滚动。 -->
-    <Grid x:Name="Root" Background="{ThemeResource HomeBack}">
+    <!-- 从窗口最上面开始，底色（或用户的背景图）是主窗口垫的；内容从标题栏下面开始滚动。 -->
+    <Grid x:Name="Root">
         <ScrollViewer x:Name="Scroller" Margin="0,48,0,0">
             <StackPanel Padding="72,16,72,48">
                 <!-- 上面三块卡：左边大卡 880×440，右边两张 396×212，中间隔 20，右边两张之间隔 16（窗口宽窄时按比例）。 -->

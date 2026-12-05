@@ -103,6 +103,7 @@ public sealed partial class MainWindow : Window
         Details.Attach(engine);
         Settings.Attach(engine);
         Settings.CloseRequested += () => ShowPanel(TopPanel.None);
+        Settings.PickImage = () => PickFileAsync([".jpg", ".jpeg", ".png", ".bmp", ".webp"]);
         Player.Attach(engine, this);
         Closed += (_, _) =>
         {

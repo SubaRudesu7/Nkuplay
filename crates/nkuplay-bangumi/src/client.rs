@@ -33,6 +33,8 @@ impl Client {
 
     pub fn with_base_url(token: impl Into<String>, base_url: impl Into<String>) -> Self {
         let agent = ureq::Agent::config_builder()
+            // 环境变量或 Windows 系统代理；都没有就直连。
+            .proxy(nkuplay_net::proxy())
             .http_status_as_error(false)
             .timeout_global(Some(TIMEOUT))
             .user_agent(USER_AGENT)

@@ -75,6 +75,8 @@ struct Still {
 impl Http {
     fn new(key: &str) -> Self {
         let agent = ureq::Agent::config_builder()
+            // 环境变量或 Windows 系统代理；都没有就直连。
+            .proxy(nkuplay_net::proxy())
             .timeout_global(Some(Duration::from_secs(20)))
             .user_agent(concat!("nkuplay/", env!("CARGO_PKG_VERSION")))
             .build()

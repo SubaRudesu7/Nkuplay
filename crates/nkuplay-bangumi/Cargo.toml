@@ -2,6 +2,7 @@
 name = "nkuplay-bangumi"
 description = "Nkuplay: client of the Bangumi (bgm.tv) API"
 version.workspace = true
+license.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish = false

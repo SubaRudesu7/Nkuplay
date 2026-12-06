@@ -2,6 +2,7 @@
 name = "nkuplay-bindgen"
 description = "Nkuplay: generates the Kotlin, Swift and Python bindings of nkuplay-ffi"
 version.workspace = true
+license.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish = false

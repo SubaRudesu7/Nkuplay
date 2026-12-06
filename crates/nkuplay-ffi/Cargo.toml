@@ -2,6 +2,7 @@
 name = "nkuplay-ffi"
 description = "Nkuplay: the interface the native apps call, exported with UniFFI"
 version.workspace = true
+license.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish = false

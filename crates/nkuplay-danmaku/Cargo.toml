@@ -2,6 +2,7 @@
 name = "nkuplay-danmaku"
 description = "Nkuplay: danmaku layout and rendering text"
 version.workspace = true
+license.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish = false

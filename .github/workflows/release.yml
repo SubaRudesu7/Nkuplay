@@ -1,0 +1,112 @@
+# 发版：推 v 开头的标签（比如 v0.1.0）时，编 Release 版，打压缩包和安装包（scripts/package.ps1），
+# 建一个 Release 草稿把两个包传上去；说明改好以后由人在 GitHub 上点“发布”。
+# 手动运行（workflow_dispatch）只打包、上传成 artifact，不建 Release，用来发版前试一遍。
+# 凭证只在打包那一步从 secret 注入；PR 不触发这个工作流。
+
+name: 发版
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  # 和 ci.yml 一样，跟 Cargo.toml 里的 uniffi 对上。
+  UNIFFI_BINDGEN_CS: v0.12.0+v0.32.0
+  # mpv 官方发布的 libmpv（LGPL）。
+  LIBMPV_URL: https://github.com/mpv-player/mpv/releases/download/v0.42.0/libmpv-v0.42.0-x86_64-w64-mingw32-lgpl.zip
+  LIBMPV_SHA256: 8e5f77430efc53ef175804ba6618527e3af0448a0dcabf04d3cc72659d1a6fce
+  # 运行器自带的是 Inno Setup 6，没有简体中文，另装 7。
+  INNO_URL: https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe
+  INNO_SHA256: 8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0
+
+jobs:
+  package:
+    name: 打包（Windows）
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      # 标签、界面工程、Cargo.toml 三处版本号要一致。
+      - name: 核对版本号
+        id: version
+        run: |
+          $csproj = ([xml](Get-Content -Raw apps/windows/Nkuplay/Nkuplay.csproj)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
+          $cargo = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          if ($csproj -ne $cargo) { throw "版本号不一致：Nkuplay.csproj 是 $csproj，Cargo.toml 是 $cargo" }
+          if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -ne "v$csproj") { throw "标签 $env:GITHUB_REF_NAME 和版本号 $csproj 对不上" }
+          "version=$csproj" >> $env:GITHUB_OUTPUT
+
+      - name: 装 Rust 工具链
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - name: 取缓存的 uniffi-bindgen-cs
+        id: bindgen-cs
+        uses: actions/cache@v6
+        with:
+          path: ~/uniffi-bindgen-cs
+          key: uniffi-bindgen-cs-${{ env.UNIFFI_BINDGEN_CS }}
+
+      - name: 装 uniffi-bindgen-cs
+        if: steps.bindgen-cs.outputs.cache-hit != 'true'
+        run: cargo install uniffi-bindgen-cs --git https://github.com/NordSecurity/uniffi-bindgen-cs --tag "$env:UNIFFI_BINDGEN_CS" --root "$HOME\uniffi-bindgen-cs" --locked
+
+      - name: 把 uniffi-bindgen-cs 放进 PATH
+        run: Add-Content $env:GITHUB_PATH "$HOME\uniffi-bindgen-cs\bin"
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: 下载 libmpv
+        run: |
+          $zip = "$env:RUNNER_TEMP\libmpv.zip"
+          Invoke-WebRequest $env:LIBMPV_URL -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $env:LIBMPV_SHA256) { throw "libmpv 的 sha256 不对" }
+          Expand-Archive $zip -DestinationPath third_party/libmpv
+
+      - name: 装 Inno Setup 7
+        run: |
+          $exe = "$env:RUNNER_TEMP\innosetup.exe"
+          $dir = "$env:RUNNER_TEMP\inno"
+          Invoke-WebRequest $env:INNO_URL -OutFile $exe
+          if ((Get-FileHash $exe -Algorithm SHA256).Hash -ne $env:INNO_SHA256) { throw "Inno Setup 的 sha256 不对" }
+          Start-Process $exe -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/CURRENTUSER", "/DIR=`"$dir`"" -Wait
+          if (-not (Test-Path "$dir\ISCC.exe")) { throw "Inno Setup 没装上" }
+          "ISCC=$dir\ISCC.exe" >> $env:GITHUB_ENV
+
+      - name: 打包
+        env:
+          DANDANPLAY_APP_ID: ${{ secrets.DANDANPLAY_APP_ID }}
+          DANDANPLAY_APP_SECRET: ${{ secrets.DANDANPLAY_APP_SECRET }}
+          NKUPLAY_TMDB_KEY: ${{ secrets.NKUPLAY_TMDB_KEY }}
+          BANGUMI_APP_ID: ${{ secrets.BANGUMI_APP_ID }}
+          BANGUMI_APP_SECRET: ${{ secrets.BANGUMI_APP_SECRET }}
+        run: ./scripts/package.ps1
+
+      - name: 上传成 artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: Nkuplay-${{ steps.version.outputs.version }}
+          path: |
+            target/package/*.zip
+            target/package/*.exe
+
+      - name: 建 Release 草稿
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = "${{ steps.version.outputs.version }}"
+          gh release create $env:GITHUB_REF_NAME `
+            "target/package/Nkuplay-$version-win-x64.zip" `
+            "target/package/Nkuplay-$version-setup.exe" `
+            --draft --title "Nkuplay $version" --generate-notes

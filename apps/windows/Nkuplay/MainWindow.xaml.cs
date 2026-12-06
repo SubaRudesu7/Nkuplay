@@ -20,7 +20,6 @@ namespace Nkuplay;
 internal enum TopPanel
 {
     None,
-    Account,
     Settings,
 }
 
@@ -37,8 +36,12 @@ public sealed partial class MainWindow : Window
     private List<Page> navPages = [];
     /// <summary>现在拖动窗口用的区域。</summary>
     private UIElement? titleDrag;
-    /// <summary>打开着的设置页或账号页。</summary>
+    /// <summary>打开着的设置页。</summary>
     private TopPanel panel = TopPanel.None;
+    /// <summary>账号的小窗口；没开过或关了时为空。</summary>
+    private Views.AccountWindow? accountWindow;
+    /// <summary>标题栏的账号胶囊上现在写的（昵称和头像地址）。</summary>
+    private string accountShown = "";
     private State? state;
     /// <summary>页面胶囊按哪种主题配的色（浅色、深色），换了要重建。</summary>
     private ElementTheme navTheme = ElementTheme.Default;
@@ -103,6 +106,7 @@ public sealed partial class MainWindow : Window
         Player.Attach(engine, this);
         Closed += (_, _) =>
         {
+            accountWindow?.Close();
             Player.Release();
             engine.Dispose();
         };
@@ -191,6 +195,8 @@ public sealed partial class MainWindow : Window
         };
         Player.Visibility = state.HasVideo ? Visibility.Visible : Visibility.Collapsed;
         ShowBackground(state.Background);
+        ShowAccount(state);
+        accountWindow?.Update(state);
         UpdateDrag();
         UpdateTitleBar();
         ShowPage();
@@ -202,7 +208,6 @@ public sealed partial class MainWindow : Window
         UIElement drag = state?.HasVideo == true ? Player.DragRegion
             : state?.DetailOpen == true ? Details.DragRegion
             : panel == TopPanel.Settings ? Settings.DragRegion
-            : panel == TopPanel.Account ? AccountDrag
             : TitleDrag;
         if (drag != titleDrag)
         {
@@ -211,7 +216,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    /// <summary>打开设置页、账号页，或关掉（<see cref="TopPanel.None"/>）。</summary>
+    /// <summary>打开设置页，或关掉（<see cref="TopPanel.None"/>）。</summary>
     private void ShowPanel(TopPanel which)
     {
         if (which == TopPanel.Settings && panel != TopPanel.Settings)
@@ -220,16 +225,46 @@ public sealed partial class MainWindow : Window
         }
         panel = which;
         Settings.Visibility = panel == TopPanel.Settings ? Visibility.Visible : Visibility.Collapsed;
-        AccountPage.Visibility = panel == TopPanel.Account ? Visibility.Visible : Visibility.Collapsed;
         UpdateDrag();
         UpdateTitleBar();
     }
 
-    private void OnAccount(object sender, RoutedEventArgs e) => ShowPanel(TopPanel.Account);
+    /// <summary>点标题栏的账号胶囊：打开账号的小窗口（开着就拿到前面）。</summary>
+    private void OnAccount(object sender, RoutedEventArgs e)
+    {
+        if (state is null)
+        {
+            return;
+        }
+        if (accountWindow is null)
+        {
+            accountWindow = new Views.AccountWindow(engine, this, Root.ActualTheme == ElementTheme.Dark);
+            accountWindow.Closed += (_, _) => accountWindow = null;
+        }
+        accountWindow.Open(state);
+    }
+
+    /// <summary>登录后标题栏的胶囊是头像和昵称，没登录是“登录”。</summary>
+    private void ShowAccount(State state)
+    {
+        var signedIn = state.AccountPhase == AccountPhase.SignedIn;
+        var key = signedIn ? $"{state.AccountName}|{state.AccountAvatar.Url}" : "";
+        if (key == accountShown)
+        {
+            return;
+        }
+        accountShown = key;
+        AccountText.Text = signedIn ? state.AccountName : "登录";
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(AccountButton, signedIn ? state.AccountName : "登录");
+        var avatar = signedIn && state.AccountHasAvatar;
+        AccountIcon.Visibility = avatar ? Visibility.Collapsed : Visibility.Visible;
+        AccountAvatar.Visibility = avatar ? Visibility.Visible : Visibility.Collapsed;
+        AccountAvatar.Fill = avatar
+            ? new ImageBrush { Stretch = Stretch.UniformToFill, ImageSource = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(state.AccountAvatar.Url)) }
+            : null;
+    }
 
     private void OnSettings(object sender, RoutedEventArgs e) => ShowPanel(TopPanel.Settings);
-
-    private void OnClosePanel(object sender, RoutedEventArgs e) => ShowPanel(TopPanel.None);
 
     /// <summary>标题栏的样子：页面胶囊按主题配色；在播放页上窗口按钮用白色。</summary>
     private void UpdateTitleBar()
@@ -305,11 +340,6 @@ public sealed partial class MainWindow : Window
         else if (panel == TopPanel.Settings)
         {
             Settings.HandleKeyDown(e);
-        }
-        else if (panel == TopPanel.Account && e.Key == Windows.System.VirtualKey.Escape)
-        {
-            ShowPanel(TopPanel.None);
-            e.Handled = true;
         }
     }
 

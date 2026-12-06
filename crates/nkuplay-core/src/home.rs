@@ -168,6 +168,7 @@ impl NkuplayEngine {
     pub(crate) fn finish_recent_at(&mut self, id: i64) -> Result<(), CommandError> {
         let url = self.recent_url(id)?;
         self.library.finish(&url, unix_now());
+        self.account_finished(std::slice::from_ref(&url));
         self.want_images(true);
         self.save_library();
         Ok(())

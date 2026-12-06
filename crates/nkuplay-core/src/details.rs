@@ -727,7 +727,7 @@ pub(crate) mod tests {
         assert_eq!((summary.last, summary.next), (Some(1), Some(1)));
 
         // 第 2 集看完了：第 3 集本地没有，跳到第 4 集。
-        rows[1].watched = Some(watched(950, 3));
+        rows[1].watched = Some(watched(1_000, 3));
         assert_eq!(summarize(&rows).next, Some(3));
 
         // 选中的是最近看过的；正在播放别的一集时是正在播放的。

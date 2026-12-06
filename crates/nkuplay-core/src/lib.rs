@@ -1,5 +1,6 @@
 //! Nkuplay 的引擎：业务逻辑，纯 Rust。它不知道窗口的存在，所以不需要窗口就能测试。
 
+mod account;
 mod airtimes;
 mod danmaku;
 mod details;
@@ -73,6 +74,10 @@ enum Arrival {
     PlayImages(u64),
     /// 手动匹配搜到的作品，带着发起时的 `generation`。
     Searched(u64, Result<Vec<nkuplay_dandanplay::SearchedAnime>, String>),
+    /// Bangumi 登录的结果，带着发起时账号的代数。
+    SignedIn(u64, account::SignedIn),
+    /// 和 Bangumi 同步一次的结果，带着发起时账号的代数。
+    Synced(u64, Result<account::Synced, account::SyncFailed>),
 }
 
 /// 打开着的详情页。
@@ -306,6 +311,8 @@ pub struct NkuplayEngine {
     next_record: Option<Instant>,
     /// 有新番列表以后，每到整分钟重算一次时间表（播了没有、还有几分钟）。
     next_minute: Option<Instant>,
+    /// Bangumi 账号和同步。
+    account: account::Account,
 }
 
 /// 上一次跳转之后多久以内，连按方向键接着上一次的目标算。
@@ -383,7 +390,8 @@ impl NkuplayEngine {
             eprintln!("nkuplay: libmpv is not used: {reason}");
         }
         let cache = dirs.cache;
-        Self::new(
+        #[allow(unused_mut)]
+        let mut engine = Self::new(
             Loader::built_in(cache.clone()).map(Arc::new),
             Sources {
                 shin: shin::Source::built_in(cache.clone()),
@@ -395,7 +403,16 @@ impl NkuplayEngine {
             library::Store::built_in(dirs.data),
             Today::now(),
             on_a_thread,
-        )
+        );
+        // Bangumi 的令牌存在系统的凭据管理器里。
+        #[cfg(windows)]
+        {
+            engine
+                .account
+                .use_vault(Some(Arc::new(account::Keyring) as Arc<dyn account::Vault>));
+            engine.publish_account();
+        }
+        engine
     }
 
     /// 后台的事做完、结果放进收件箱时调用 `wake`；宿主收到后在引擎线程上调用
@@ -431,10 +448,15 @@ impl NkuplayEngine {
 
     /// 宿主最晚在这个时刻调用 [`Self::run_timers`]；没有要定时做的事时为空。
     pub fn next_timer(&self) -> Option<Instant> {
-        [self.next_tick, self.next_record, self.next_minute]
-            .into_iter()
-            .flatten()
-            .min()
+        [
+            self.next_tick,
+            self.next_record,
+            self.next_minute,
+            self.account.next_sync,
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     /// 做到了时候的定时的事：每秒读一次位置，播放时每 5 秒记一次看到哪里。
@@ -455,6 +477,7 @@ impl NkuplayEngine {
             self.publish_schedule();
             self.next_minute = Some(now + self.to_next_minute());
         }
+        self.account_timer(now);
     }
 
     /// 从现在到下一个整分钟还有多久（多等半秒，免得早到一点又算成上一分钟）。
@@ -496,6 +519,11 @@ impl NkuplayEngine {
         let library = store.load();
         let settings_folder = store.folder().cloned();
         let settings = settings::load(settings_folder.as_ref());
+        let account = account::Account::new(
+            Arc::new(account::Live::built_in()),
+            None,
+            settings_folder.clone(),
+        );
         let mut engine = Self {
             state: State {
                 has_video: false,
@@ -599,6 +627,15 @@ impl NkuplayEngine {
                 // 设置的值在 `publish_settings` 里填。
                 appearance: Appearance::System,
                 start_page: Page::Home,
+                account_phase: nkuplay_protocol::AccountPhase::SignedOut,
+                account_oauth: false,
+                account_name: String::new(),
+                account_avatar: no_source(),
+                account_has_avatar: false,
+                account_synced: String::new(),
+                account_syncing: false,
+                account_problem: String::new(),
+                account_watching: Vec::new(),
                 background: String::new(),
                 nav: Vec::new(),
                 nav_shown: Vec::new(),
@@ -715,7 +752,9 @@ impl NkuplayEngine {
             next_tick: None,
             next_record: None,
             next_minute: None,
+            account,
         };
+        engine.publish_account();
         engine.publish_library();
         engine.publish_shin();
         engine.publish_settings();
@@ -1522,7 +1561,21 @@ impl NkuplayEngine {
             return;
         };
         let url = url.clone();
+        let was_done = self
+            .library
+            .progress
+            .get(&url)
+            .is_some_and(|watched| watched.finished());
         if self.library.record(&url, position_ms, duration, unix_now()) {
+            if !was_done
+                && self
+                    .library
+                    .progress
+                    .get(&url)
+                    .is_some_and(|watched| watched.finished())
+            {
+                self.account_finished(std::slice::from_ref(&url));
+            }
             // 每几秒记一次：只存文件、更新详情页和继续观看的百分比，不重排海报墙。
             self.store.save(&self.library);
             let percent = self
@@ -2100,6 +2153,30 @@ impl nkuplay_protocol::Commands for NkuplayEngine {
         Ok(())
     }
 
+    fn sign_in(&mut self) -> Result<(), CommandError> {
+        self.sign_in_at()
+    }
+
+    fn cancel_sign_in(&mut self) -> Result<(), CommandError> {
+        self.cancel_sign_in_at()
+    }
+
+    fn sign_in_with_token(&mut self, token: String) -> Result<(), CommandError> {
+        self.sign_in_with_token_at(token)
+    }
+
+    fn open_token_page(&mut self) -> Result<(), CommandError> {
+        self.open_token_page_at()
+    }
+
+    fn sign_out(&mut self) -> Result<(), CommandError> {
+        self.sign_out_at()
+    }
+
+    fn sync_account(&mut self) -> Result<(), CommandError> {
+        self.sync_account_at()
+    }
+
     fn clear_background(&mut self) -> Result<(), CommandError> {
         self.forget_background();
         self.edit_settings(|s| s.background.clear());
@@ -2431,6 +2508,8 @@ impl nkuplay_protocol::Engine for NkuplayEngine {
                 }
                 Arrival::Media(generation, info) => self.take_media(generation, info),
                 Arrival::Searched(generation, found) => self.take_search(generation, found),
+                Arrival::SignedIn(generation, result) => self.take_signed_in(generation, result),
+                Arrival::Synced(generation, result) => self.take_synced(generation, result),
                 Arrival::Shin(Ok(season)) => self.take_season(season),
                 Arrival::Shin(Err(reason)) => {
                     // 取失败时，之前的列表（如果有）照旧显示。
@@ -2562,7 +2641,7 @@ mod tests {
     use std::sync::atomic::Ordering;
 
     /// 测试里“后台”的事当场做完，这样结果在命令返回时就已经在等着了。
-    fn at_once(job: Job) {
+    pub(crate) fn at_once(job: Job) {
         job();
     }
 
@@ -2583,7 +2662,7 @@ mod tests {
     }
 
     /// 测试里的“今天”：2026 年 11 月 16 日，星期一，属于 202610 这一季。
-    fn today() -> Today {
+    pub(crate) fn today() -> Today {
         Today {
             weekday: Weekday::Monday,
             date: chrono::NaiveDate::from_ymd_opt(2026, 11, 16).unwrap(),
@@ -2592,7 +2671,7 @@ mod tests {
     }
 
     /// 没有新番、详情和剧照来源的。
-    fn no_sources() -> Sources {
+    pub(crate) fn no_sources() -> Sources {
         Sources {
             shin: shin::Source::new(None, None),
             airtimes: airtimes::Source::new(None, None),
@@ -3332,7 +3411,11 @@ mod tests {
         // 看完第 10 集：“继续”指向第 11 集。
         engine.open_file(tenth).unwrap();
         let opened = engine.playing.as_ref().unwrap().1;
+        // 播到 97% 还不算看完，播到结尾才算。
         played_to(&mut engine, 1_400_000, Some(1_440_000));
+        engine.record_progress_at(opened + RECORD_AFTER);
+        assert!(!engine.state.detail_episodes[0].finished);
+        played_to(&mut engine, 1_437_000, Some(1_440_000));
         engine.record_progress_at(opened + RECORD_AFTER);
         assert!(engine.state.detail_episodes[0].finished);
         assert_eq!(engine.state.detail_resume, eleventh);

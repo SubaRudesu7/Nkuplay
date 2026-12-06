@@ -34,7 +34,8 @@ $app = "$out\Nkuplay"
 if (Test-Path $out) { Remove-Item -Recurse -Force $out }
 
 # 自带 .NET 运行时发布，用户不用另装。编前会按 release 编引擎、生成绑定（工程里的 BuildEngine）。
-Invoke-Checked dotnet publish $project -c Release -p:Platform=x64 --self-contained true -o $app
+# 带冒号的参数要加引号：传给函数时会被拆成 `-p:` 和 `Platform=x64`，PowerShell 7 不会再拼回去。
+Invoke-Checked dotnet publish $project -c Release "-p:Platform=x64" --self-contained true -o $app
 
 # 调试符号不发；许可证放在 exe 旁边：本项目 MIT，libmpv LGPL。
 Get-ChildItem $app -Recurse -Filter *.pdb | Remove-Item -Force

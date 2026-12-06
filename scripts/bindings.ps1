@@ -2,6 +2,7 @@
 #
 #   powershell -File scripts\bindings.ps1            # Kotlin、Swift、Python、C#
 #   powershell -File scripts\bindings.ps1 csharp     # 只要其中几种
+#   powershell -File scripts\bindings.ps1 csharp -Release   # 发版用：引擎按 release 编
 #
 # C# 用 uniffi-bindgen-cs，版本要和 Cargo.toml 里的 uniffi 对上。先找 target\tools，再找 PATH；
 # 都没有时装进 target\tools：
@@ -9,7 +10,7 @@
 #
 # 这个文件要存成带 BOM 的 UTF-8：Windows PowerShell 5.1 把没有 BOM 的按 GBK 读，中文注释会吞掉下一行。
 
-param([string[]] $Languages = @("kotlin", "swift", "python", "csharp"))
+param([string[]] $Languages = @("kotlin", "swift", "python", "csharp"), [switch] $Release)
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
@@ -22,8 +23,13 @@ function Invoke-Checked {
     if ($LASTEXITCODE -ne 0) { throw "$command 失败了（退出码 $LASTEXITCODE）" }
 }
 
-Invoke-Checked cargo build -p nkuplay-ffi
-$library = "target\debug\nkuplay_ffi.dll"
+if ($Release) {
+    Invoke-Checked cargo build -p nkuplay-ffi --release
+    $library = "target\release\nkuplay_ffi.dll"
+} else {
+    Invoke-Checked cargo build -p nkuplay-ffi
+    $library = "target\debug\nkuplay_ffi.dll"
+}
 
 foreach ($language in $Languages) {
     $out = "target\bindings\$language"

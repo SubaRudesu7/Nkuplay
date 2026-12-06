@@ -49,6 +49,9 @@ public sealed partial class SettingsView : UserControl
     /// <summary>点了返回（或按 Esc）。</summary>
     internal event Action? CloseRequested;
 
+    /// <summary>选一张图片（主窗口给的文件选择器）；没选时为空。</summary>
+    internal Func<Task<string?>>? PickImage { get; set; }
+
     public SettingsView()
     {
         InitializeComponent();
@@ -182,10 +185,77 @@ public sealed partial class SettingsView : UserControl
             Ui.Section("界面"),
             Ui.Card(
                 Ui.Row("主题", binder.Segmented(Enum.GetValues<Appearance>(), Labels.Of, s => s.Appearance, a => new Command.SetAppearance(a))),
+                Ui.Row("背景", BackgroundButton()),
                 Ui.Row("语言", language),
                 Ui.Row("启动时打开", binder.Combo(Enum.GetValues<Page>(), Labels.Of, s => s.StartPage, p => new Command.SetStartPage(p), 160))),
             Ui.Section("顶栏"),
             Ui.Card(NavPreview(), NavList()));
+    }
+
+    /// <summary>
+    /// 首页、媒体库、新番时间表的背景（定稿 design/player/s-bg.png、s-bg-open.png）：按钮写现在的“默认”或“自定义”，
+    /// 点开往下弹、和按钮右对齐的菜单，选中的那项淡强调色底。“自定义”选一张图（已经是自定义时再选是换一张）。
+    /// 以后的预设背景排在两项中间。
+    /// </summary>
+    private Button BackgroundButton()
+    {
+        var label = new TextBlock { Text = "默认", FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+        var button = new Button
+        {
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 14,
+                Children = { label, Ui.Glyph("", 11) },
+            },
+            Height = 32,
+            Padding = new Thickness(12, 0, 10, 0),
+            CornerRadius = new CornerRadius(6),
+            HorizontalAlignment = HorizontalAlignment.Right,
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, "背景");
+        var custom = false;
+        binder.OnUpdate(state =>
+        {
+            custom = state.Background != "";
+            label.Text = custom ? "自定义" : "默认";
+        });
+        var menu = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight };
+        var plain = MenuItem("默认", () => Send(new Command.ClearBackground()));
+        var mine = MenuItem("自定义", async () =>
+        {
+            if (PickImage is not null && await PickImage() is { } path)
+            {
+                Send(new Command.SetBackground(uniffi.nkuplay_ffi.NkuplayFfiMethods.FileSource(path)));
+            }
+        });
+        menu.Items.Add(plain);
+        menu.Items.Add(mine);
+        // 选中的那项淡强调色底。
+        menu.Opening += (_, _) =>
+        {
+            var on = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(0x1F, 0x00, 0x5F, 0xB8));
+            plain.Background = custom ? null : on;
+            mine.Background = custom ? on : null;
+        };
+        button.Flyout = menu;
+        return button;
+    }
+
+    /// <summary>背景菜单里的一项：36 高的纯文字。</summary>
+    private static MenuFlyoutItem MenuItem(string text, Action click)
+    {
+        var item = new MenuFlyoutItem
+        {
+            Text = text,
+            Height = 36,
+            MinWidth = 96,
+            Padding = new Thickness(14, 0, 14, 0),
+            CornerRadius = new CornerRadius(5),
+            FontSize = 13,
+        };
+        item.Click += (_, _) => click();
+        return item;
     }
 
     /// <summary>顶栏的样子：按现在的顺序，开着的页面，第一页像是选中的。</summary>

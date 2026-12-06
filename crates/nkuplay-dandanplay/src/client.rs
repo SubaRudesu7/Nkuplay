@@ -50,6 +50,8 @@ impl Client {
     /// 连接另一台使用同样 API 的服务器，例如代为保管 AppSecret 的中转服务器，或测试服务器。
     pub fn with_base_url(credentials: Credentials, base_url: impl Into<String>) -> Self {
         let agent = ureq::Agent::config_builder()
+            // 环境变量或 Windows 系统代理；都没有就直连。
+            .proxy(nkuplay_net::proxy())
             // 拒绝应答由我们自己读：403 会在响应头里说明原因。
             .http_status_as_error(false)
             .timeout_global(Some(TIMEOUT))

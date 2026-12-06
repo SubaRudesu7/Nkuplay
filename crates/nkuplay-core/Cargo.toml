@@ -12,6 +12,7 @@ nkuplay-mpv.workspace = true
 nkuplay-dandanplay.workspace = true
 nkuplay-danmaku.workspace = true
 nkuplay-bangumi.workspace = true
+nkuplay-net.workspace = true
 # 取今天是星期几、属于哪一季。
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # 新番列表、弹幕和媒体库的缓存文件。

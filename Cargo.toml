@@ -15,5 +15,6 @@ nkuplay-mpv = { path = "crates/nkuplay-mpv" }
 nkuplay-dandanplay = { path = "crates/nkuplay-dandanplay" }
 nkuplay-danmaku = { path = "crates/nkuplay-danmaku" }
 nkuplay-bangumi = { path = "crates/nkuplay-bangumi" }
+nkuplay-net = { path = "crates/nkuplay-net" }
 # 版本跟着 uniffi-bindgen-cs 支持的走（v0.12.0+v0.32.0），要升就两边一起升。
 uniffi = "=0.32.0"

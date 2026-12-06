@@ -572,6 +572,7 @@ dependencies = [
 name = "nkuplay-bangumi"
 version = "0.1.0"
 dependencies = [
+ "nkuplay-net",
  "serde",
  "serde_json",
  "ureq",
@@ -594,6 +595,7 @@ dependencies = [
  "nkuplay-dandanplay",
  "nkuplay-danmaku",
  "nkuplay-mpv",
+ "nkuplay-net",
  "nkuplay-protocol",
  "regex",
  "serde",
@@ -609,6 +611,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "md-5",
+ "nkuplay-net",
  "serde",
  "serde_json",
  "sha2",
@@ -641,6 +644,14 @@ dependencies = [
  "libloading",
  "nkuplay-danmaku",
  "windows",
+]
+
+[[package]]
+name = "nkuplay-net"
+version = "0.1.0"
+dependencies = [
+ "ureq",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]

@@ -1,0 +1,14 @@
+[package]
+name = "nkuplay-net"
+description = "Nkuplay: which proxy network requests go through"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+ureq = "3"
+
+# 读 Windows 的系统代理设置。
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_System_Registry"] }

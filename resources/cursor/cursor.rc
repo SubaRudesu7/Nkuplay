@@ -1,0 +1,4 @@
+// 播放页沉浸时用的光标：整个透明（WinUI 没有“不显示指针”的光标，只能自己给一个看不见的）。
+// 编进 nkuplay_ffi.dll（见 crates/nkuplay-ffi/build.rs），界面按名字 BLANK 取。
+// 改了以后在这个文件夹里重新生成 cursor.res：rc /nologo /fo cursor.res cursor.rc
+BLANK CURSOR "blank.cur"

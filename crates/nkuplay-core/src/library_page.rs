@@ -285,6 +285,7 @@ mod tests {
                     episode: Some(number),
                 })
                 .collect(),
+            versions: Vec::new(),
         }
     }
 

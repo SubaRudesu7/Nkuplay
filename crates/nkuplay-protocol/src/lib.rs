@@ -459,6 +459,32 @@ pub struct DetailEpisode {
     pub has_thumb: bool,
 }
 
+/// 详情页这部番里有几个版本（几个字幕组的文件）的一集。
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct DetailVersions {
+    pub id: i64,
+    /// 第几集。
+    pub number: i64,
+    /// 这一集的各个版本，按文件名排。
+    pub options: Vec<DetailVersion>,
+}
+
+/// 一集的一个版本：一个文件。放哪个版本，这一集以后就用哪个（详情页、继续播放、上一话下一话）。
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct DetailVersion {
+    pub id: i64,
+    /// 这个版本的文件：选了它就 `OpenFile` 放它。
+    pub source: MediaSource,
+    /// 字幕组；文件名里没有时是文件名。
+    pub group: String,
+    /// 从文件名认出的语言、分辨率、编码、格式，和文件大小：“简体 · MP4 · 182 MB”。
+    pub note: String,
+    /// 现在用的（上次放的）是这个版本。
+    pub chosen: bool,
+}
+
 /// 作品的一个标签。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
@@ -1006,6 +1032,8 @@ pub struct State {
     /// 正在看哪一组剧集，以及这一组的剧集。
     pub detail_group: DetailGroup,
     pub detail_episodes: Vec<DetailEpisode>,
+    /// 有几个版本的那些集，按集数排好；没有重复时为空。
+    pub detail_versions: Vec<DetailVersions>,
     /// 剧集条该滚到哪一集；`detail_strip_serial` 每变一次就滚一次。
     pub detail_strip_at: i64,
     pub detail_strip_serial: i64,

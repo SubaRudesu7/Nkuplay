@@ -230,6 +230,26 @@ pub fn rows(
     rows
 }
 
+/// 一集的一个版本在“选择版本”里写的：字幕组，和“简体 · MP4 · 182 MB”（标签从文件名认，大小看文件）。
+pub fn version_text(file: &EpisodeFile) -> (String, String) {
+    let version = crate::naming::version(&file.name);
+    let mut note = version.tags;
+    if let Ok(meta) = std::fs::metadata(nkuplay_mpv::location(&file.url)) {
+        note.push(size_text(meta.len()));
+    }
+    (version.group, note.join(" · "))
+}
+
+/// 文件大小，和资源管理器一样按 1024 进位：`182 MB`、`1.4 GB`。
+fn size_text(bytes: u64) -> String {
+    let mib = bytes as f64 / (1024.0 * 1024.0);
+    if mib >= 1000.0 {
+        format!("{:.1} GB", mib / 1024.0)
+    } else {
+        format!("{} MB", mib.round().max(1.0))
+    }
+}
+
 /// 剧集列表上方的统计，以及“继续”指向哪一行。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Summary {

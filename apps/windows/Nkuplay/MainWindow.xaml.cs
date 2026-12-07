@@ -40,6 +40,8 @@ public sealed partial class MainWindow : Window
     private TopPanel panel = TopPanel.None;
     /// <summary>账号的小窗口；没开过或关了时为空。</summary>
     private Views.AccountWindow? accountWindow;
+    /// <summary>选择版本的小窗口；没开着时为空。</summary>
+    private Views.VersionWindow? versionWindow;
     /// <summary>标题栏的账号胶囊上现在写的（昵称和头像地址）。</summary>
     private string accountShown = "";
     private State? state;
@@ -106,6 +108,7 @@ public sealed partial class MainWindow : Window
         LibraryPage.Attach(engine, this);
         SchedulePage.Attach(engine);
         Details.Attach(engine);
+        Details.VersionsRequested += OpenVersions;
         Settings.Attach(engine);
         Settings.CloseRequested += () => ShowPanel(TopPanel.None);
         Settings.PickImage = () => PickFileAsync([".jpg", ".jpeg", ".png", ".bmp", ".webp"]);
@@ -113,6 +116,7 @@ public sealed partial class MainWindow : Window
         Closed += (_, _) =>
         {
             accountWindow?.Close();
+            versionWindow?.Close();
             Player.Release();
             engine.Dispose();
         };
@@ -238,6 +242,7 @@ public sealed partial class MainWindow : Window
         ShowBackground(state.Background);
         ShowAccount(state);
         accountWindow?.Update(state);
+        versionWindow?.Update(state);
         UpdateDrag();
         UpdateTitleBar();
         ShowPage();
@@ -283,6 +288,22 @@ public sealed partial class MainWindow : Window
             accountWindow.Closed += (_, _) => accountWindow = null;
         }
         accountWindow.Open(state);
+    }
+
+    /// <summary>详情页点了有几个版本的一集：弹出选择版本的小窗口（已经开着就换成这一集）。</summary>
+    private void OpenVersions(DetailVersions versions)
+    {
+        versionWindow?.Close();
+        versionWindow = new Views.VersionWindow(engine, this, Root.ActualTheme == ElementTheme.Dark, versions);
+        var opened = versionWindow;
+        opened.Closed += (_, _) =>
+        {
+            if (versionWindow == opened)
+            {
+                versionWindow = null;
+            }
+        };
+        opened.Activate();
     }
 
     /// <summary>登录后标题栏的胶囊是头像和昵称，没登录是“登录”。</summary>

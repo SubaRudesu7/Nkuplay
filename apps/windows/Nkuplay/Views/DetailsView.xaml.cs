@@ -79,6 +79,9 @@ public sealed partial class DetailsView : UserControl
 
     internal void Attach(EngineHost engine) => this.engine = engine;
 
+    /// <summary>点的那一集有几个版本（几个字幕组）：主窗口先弹选择版本的小窗口，选了再放。</summary>
+    internal event Action<DetailVersions>? VersionsRequested;
+
     internal void Update(State state)
     {
         var opening = this.state?.DetailOpen != true && state.DetailOpen;
@@ -701,10 +704,18 @@ public sealed partial class DetailsView : UserControl
 
     private void OnEpisode(object sender, RoutedEventArgs e)
     {
-        if (sender is FrameworkElement { Tag: string url } && url != "")
+        if (sender is not FrameworkElement { Tag: string url } || url == "")
         {
-            Send(new Command.OpenFile(new MediaSource(url)));
+            return;
         }
+        // 这一集有几个版本时先选版本（定稿 dup-1.png），× 就不放。
+        var versions = state?.DetailVersions.FirstOrDefault(episode => episode.Options.Any(option => option.Source.Url == url));
+        if (versions is not null && VersionsRequested is not null)
+        {
+            VersionsRequested(versions);
+            return;
+        }
+        Send(new Command.OpenFile(new MediaSource(url)));
     }
 
     /// <summary>先找这一页自己的（资料对话框的颜色分深浅），再找应用的。</summary>

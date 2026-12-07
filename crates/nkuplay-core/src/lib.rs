@@ -27,10 +27,10 @@ use nkuplay_mpv::{DanmakuComment, DanmakuMode};
 use nkuplay_protocol::{
     AfterEnd, Amount, Appearance, Aspect, Backdrop, BarStay, CommandError, DanmakuFont,
     DanmakuStatus, DayChip, DetailComment, DetailEpisode, DetailFact, DetailGroup, DetailScoreRow,
-    DetailScoreSite, DetailTag, Effect, Fill, Folder, HoldRate, HomeMark, HomeShow, KeyAction,
-    LibraryFilter, LibrarySort, Link, MediaSource, Page, PlayPhase, Playback, Recent, Schedule,
-    ScheduleRow, Section, SeekStep, Series, ShinAnime, ShinStatus, SkipMode, State, Toggle,
-    Upscale, Weekday,
+    DetailScoreSite, DetailTag, DetailVersion, DetailVersions, Effect, Fill, Folder, HoldRate,
+    HomeMark, HomeShow, KeyAction, LibraryFilter, LibrarySort, Link, MediaSource, Page, PlayPhase,
+    Playback, Recent, Schedule, ScheduleRow, Section, SeekStep, Series, ShinAnime, ShinStatus,
+    SkipMode, State, Toggle, Upscale, Weekday,
 };
 use shin::Season;
 use std::collections::{HashMap, HashSet};
@@ -612,6 +612,7 @@ impl NkuplayEngine {
                 detail_summary: String::new(),
                 detail_group: DetailGroup::Main,
                 detail_episodes: Vec::new(),
+                detail_versions: Vec::new(),
                 detail_strip_at: 0,
                 detail_strip_serial: 0,
                 detail_main_count: 0,
@@ -1225,13 +1226,47 @@ impl NkuplayEngine {
             .then_some(self.state.source.url.as_str())
     }
 
+    /// 详情页这部番在海报墙上的那一项；没打开详情页、或这部番本地没有时为空。
+    fn detail_item(&self) -> Option<&library::ShelfItem> {
+        let detail = self.detail.as_ref()?;
+        self.shelf.iter().find(|item| item.key == detail.key)
+    }
+
+    /// 详情页这部番有几个版本的那些集。
+    fn detail_versions(&self) -> Vec<DetailVersions> {
+        let Some(item) = self.detail_item() else {
+            return Vec::new();
+        };
+        let mut next = 0;
+        item.versions
+            .iter()
+            .enumerate()
+            .map(|(at, versions)| DetailVersions {
+                id: at as i64 + 1,
+                number: versions[0].episode.map_or(0, i64::from),
+                options: versions
+                    .iter()
+                    .map(|file| {
+                        next += 1;
+                        let (group, note) = details::version_text(file);
+                        DetailVersion {
+                            id: next,
+                            source: MediaSource::new(file.url.clone()),
+                            group,
+                            note,
+                            chosen: item.episodes.iter().any(|kept| kept.url == file.url),
+                        }
+                    })
+                    .collect(),
+            })
+            .collect()
+    }
+
     /// 详情页这部番的剧集列表和统计；没打开详情页时为空。
     fn detail_rows(&self) -> Option<(Vec<details::Row>, details::Summary)> {
         let detail = self.detail.as_ref()?;
         let local = self
-            .shelf
-            .iter()
-            .find(|item| item.key == detail.key)
+            .detail_item()
             .map_or(&[][..], |item| &item.episodes[..]);
         let info = detail.info.as_ref().and_then(|info| info.details.as_ref());
         let rows = details::rows(info, local, &self.library.progress);
@@ -1356,6 +1391,7 @@ impl NkuplayEngine {
             self.close_detail_state();
             return;
         };
+        self.state.detail_versions = self.detail_versions();
         let choice = self.backdrop_choice();
         let still = self.shown_still();
         let Some(detail) = self.detail.as_ref() else {
@@ -1533,6 +1569,7 @@ impl NkuplayEngine {
         state.detail_tags.clear();
         state.detail_summary.clear();
         state.detail_episodes.clear();
+        state.detail_versions.clear();
         state.detail_can_resume = false;
         state.detail_resume = no_source();
         state.detail_comments.clear();
@@ -3080,6 +3117,52 @@ mod tests {
         assert_eq!(titles(&engine.state.series), ["Yani Neko", "再見菈菈"]);
         assert!(engine.state.hidden_series.is_empty());
         assert!(engine.library.hidden.is_empty());
+    }
+
+    #[test]
+    fn an_episode_with_two_versions_shows_them_on_the_details_page() {
+        let anime = shows("shelf-versions");
+        // 第 11 话还有一个别的字幕组的版本。
+        let other = "[Skymoon] 再見菈菈 [11][CHS].mkv";
+        std::fs::write(anime.0.join(other), vec![0u8; 3 * 1024 * 1024]).unwrap();
+        let mut engine = engine(None, at_once);
+        engine.add_folder(MediaSource::file(&anime.0)).unwrap();
+        engine.wake();
+        // 海报墙上还是两集；没有重复的番详情页没有版本。
+        assert_eq!(engine.state.series[1].episodes, 2);
+        engine.open_series(1).unwrap();
+        assert!(engine.state.detail_versions.is_empty());
+        engine.open_series(2).unwrap();
+        assert_eq!(engine.state.detail_episodes.len(), 2);
+        let versions = &engine.state.detail_versions;
+        assert_eq!(versions.len(), 1);
+        assert_eq!(versions[0].number, 11);
+        let options: Vec<(i64, &str, &str, bool)> = versions[0]
+            .options
+            .iter()
+            .map(|o| (o.id, o.group.as_str(), o.note.as_str(), o.chosen))
+            .collect();
+        assert_eq!(
+            options,
+            [
+                (1, "ANi", "1080p · MP4 · 1 MB", true),
+                (2, "Skymoon", "简体 · MKV · 3 MB", false),
+            ]
+        );
+        assert_eq!(
+            versions[0].options[0].source,
+            engine.state.detail_episodes[1].source
+        );
+
+        // 放另一个版本：这一集以后就用它，下次启动还记得；上一话照常能用。
+        let other = versions[0].options[1].source.clone();
+        engine.open_file(other.clone()).unwrap();
+        assert!(engine.state.has_previous);
+        assert!(!engine.state.has_next);
+        assert!(engine.library.chosen.contains(&other.url));
+        engine.close().unwrap();
+        assert!(engine.state.detail_versions[0].options[1].chosen);
+        assert_eq!(engine.state.detail_episodes[1].source, other);
     }
 
     #[test]

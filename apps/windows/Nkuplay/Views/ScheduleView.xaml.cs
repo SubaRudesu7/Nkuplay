@@ -24,6 +24,8 @@ public sealed partial class ScheduleView : UserControl
     private bool expanded;
     /// <summary>按现在的主题配的颜色。</summary>
     private Palette ink = Palette.Of(false);
+    /// <summary>左上的字按哪种字体颜色配的。</summary>
+    private FontColor paintedInk = FontColor.Auto;
 
     public ScheduleView()
     {
@@ -76,14 +78,20 @@ public sealed partial class ScheduleView : UserControl
     {
         ink = Palette.Of(ActualTheme == ElementTheme.Dark);
         Foreground = ink.Text;
-        DateText.Foreground = ink.Head;
-        CountText.Foreground = ink.Head;
-        DayTitle.Foreground = ink.Text;
+        // 左上的日期、“今天”和数量压在页面底上，跟“字体颜色”。
+        paintedInk = BackdropInk.Color;
+        DateText.Foreground = BackdropInk.Sub(ink.Head);
+        CountText.Foreground = BackdropInk.Sub(ink.Head);
+        DayTitle.Foreground = BackdropInk.Main(ink.Text);
         NextCount.Foreground = ink.Sub;
     }
 
     internal void Update(State state)
     {
+        if (paintedInk != BackdropInk.Color)
+        {
+            Paint();
+        }
         if (shown is not null && Same(shown, state.Schedule))
         {
             return;
@@ -464,6 +472,8 @@ public sealed partial class ScheduleView : UserControl
         button.Click += (_, _) => engine?.Send(new Command.OpenAnime(id));
         return button;
     }
+
+    private void OnShadedLoaded(object sender, RoutedEventArgs e) => BackdropInk.OnShadedLoaded(sender, e);
 
     private Border Divider() => new() { Height = 1, Background = ink.Rule };
 

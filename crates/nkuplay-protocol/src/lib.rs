@@ -552,6 +552,17 @@ choice! {
 }
 
 choice! {
+    /// 直接压在页面底上的字（海报名和集数、观看历史、时间表的日期，标题栏的 Nkuplay、齿轮和窗口按钮）用什么颜色；
+    /// 换了深色或花哨的背景图时用。默认跟着主题（浅色黑字、深色白字）；黑字带一圈淡白光，白字带深色阴影。
+    /// 玻璃胶囊里的字不变。
+    pub enum FontColor {
+        Auto => ("Default", "默认"),
+        Black => ("Black", "黑色"),
+        White => ("White", "白色"),
+    }
+}
+
+choice! {
     /// 顶栏能放的页面。
     pub enum Page {
         Home => ("Home", "首页"),
@@ -1077,6 +1088,7 @@ pub struct State {
     pub start_page: Page,
     /// 首页、媒体库、新番时间表共用的背景图（本地文件的地址）；没选时为空，用白底。
     pub background: String,
+    pub font_color: FontColor,
     /// 顶栏的页面，按顺序；关着的也在里面。
     pub nav: Vec<NavItem>,
     /// 顶栏上显示的页面（开着的那些）。
@@ -1291,6 +1303,8 @@ commands! {
     /// 把编号为 `id` 的文件夹移出媒体库；不删除任何文件。
     RemoveFolder => fn remove_folder(id: i64);
     SetAppearance => fn set_appearance(appearance: Appearance);
+
+    SetFontColor => fn set_font_color(color: FontColor);
 
     SetStartPage => fn set_start_page(page: Page);
 

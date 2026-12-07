@@ -47,8 +47,11 @@
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition x:Name="CaptionInset" Width="138" />
             </Grid.ColumnDefinitions>
-            <TextBlock Grid.Column="0" Text="Nkuplay" FontSize="18" FontWeight="Bold"
-                       VerticalAlignment="Center" Margin="30,0,24,0" />
+            <!-- “Nkuplay”和齿轮压在页面底上：颜色跟设置里的“字体颜色”，下面垫着它们的光或阴影（BackdropInk）。 -->
+            <Grid Grid.Column="0" VerticalAlignment="Center" Margin="30,0,24,0" Loaded="OnShadedLoaded">
+                <Border />
+                <TextBlock x:Name="TitleText" Text="Nkuplay" FontSize="18" FontWeight="Bold" />
+            </Grid>
             <!-- 页面胶囊包在一颗玻璃胶囊里。 -->
             <host:GlassBox x:Name="NavCapsule" Grid.Column="1" VerticalAlignment="Center" Radius="18" Inner="3">
                 <StackPanel x:Name="Nav" Orientation="Horizontal" Spacing="2" />
@@ -69,7 +72,10 @@
                 <Button x:Name="SettingsButton" Width="32" Height="32" Padding="0" CornerRadius="16"
                         Background="Transparent" BorderThickness="0"
                         ToolTipService.ToolTip="设置" AutomationProperties.Name="设置" Click="OnSettings">
-                    <FontIcon Glyph="&#xE713;" FontSize="14" />
+                    <Grid Loaded="OnShadedLoaded">
+                        <Border />
+                        <TextBlock Text="&#xE713;" FontSize="14" FontFamily="{ThemeResource SymbolThemeFontFamily}" />
+                    </Grid>
                 </Button>
             </StackPanel>
         </Grid>

@@ -137,9 +137,16 @@
                                              VerticalAlignment="Bottom" Margin="0" />
                                 <Border CornerRadius="12" BorderThickness="0.5" BorderBrush="{ThemeResource LibPosterRim}" />
                         </Grid>
-                        <TextBlock Margin="0,12,0,0" Text="{x:Bind Title}" FontSize="14" FontWeight="SemiBold" LineHeight="19"
-                                   LineStackingStrategy="BlockLineHeight" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
-                        <TextBlock Margin="0,3,0,0" Text="{x:Bind Note}" FontSize="13" Foreground="{ThemeResource LibSub}" />
+                        <!-- 番名和集数压在页面底上：颜色跟“字体颜色”，下面垫着光或阴影（BackdropInk）。 -->
+                        <Grid Margin="0,12,0,0" Loaded="OnShadedLoaded">
+                            <Border />
+                            <TextBlock Text="{x:Bind Title}" Foreground="{x:Bind TitleBrush}" FontSize="14" FontWeight="SemiBold" LineHeight="19"
+                                       LineStackingStrategy="BlockLineHeight" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+                        </Grid>
+                        <Grid Margin="0,3,0,0" Loaded="OnShadedLoaded">
+                            <Border />
+                            <TextBlock Text="{x:Bind Note}" FontSize="13" Foreground="{x:Bind NoteBrush}" />
+                        </Grid>
                     </StackPanel>
                 </Button>
                 <Border Margin="-5" CornerRadius="17" BorderThickness="2" Visibility="Collapsed" VerticalAlignment="Top"
@@ -234,7 +241,10 @@
                     </StackPanel>
                 </Grid>
 
-                <TextBlock x:Name="Message" Margin="0,30,0,0" Visibility="Collapsed" Foreground="{ThemeResource LibSub}" />
+                <Grid x:Name="MessageBox" Margin="0,30,0,0" HorizontalAlignment="Left" Visibility="Collapsed" Loaded="OnShadedLoaded">
+                    <Border />
+                    <TextBlock x:Name="Message" />
+                </Grid>
 
                 <!-- 6 列：格宽按海报墙的实际宽度算（见 OnWallSized），每格都按两行标题留高度。 -->
                 <ItemsRepeater x:Name="Wall" Margin="0,30,0,0" ItemTemplate="{StaticResource SeriesTemplate}" SizeChanged="OnWallSized">

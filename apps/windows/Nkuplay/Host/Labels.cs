@@ -74,6 +74,14 @@ internal static class Labels
         _ => appearance.ToString(),
     };
 
+    public static string Of(FontColor color) => color switch
+    {
+        FontColor.Auto => "默认",
+        FontColor.Black => "黑色",
+        FontColor.White => "白色",
+        _ => color.ToString(),
+    };
+
     public static string Of(AfterEnd after) => after switch
     {
         AfterEnd.Next => "下一话",

@@ -219,6 +219,8 @@ public sealed partial class MainWindow : Window
     private void OnState(State state)
     {
         this.state = state;
+        // 先换字体颜色，各页更新时按它配字色。
+        BackdropInk.Use(state.FontColor);
         if (!started)
         {
             started = true;
@@ -332,9 +334,13 @@ public sealed partial class MainWindow : Window
     private void UpdateTitleBar()
     {
         var theme = Root.ActualTheme;
-        SettingsButton.Foreground = new SolidColorBrush(theme == ElementTheme.Dark
+        // 标题栏压在页面底上的“Nkuplay”和齿轮：跟设置里的“字体颜色”，默认按主题。
+        SettingsButton.Foreground = BackdropInk.Main(new SolidColorBrush(theme == ElementTheme.Dark
             ? Windows.UI.Color.FromArgb(0xFF, 0xC5, 0xC5, 0xC5)
-            : Windows.UI.Color.FromArgb(0xFF, 0x42, 0x42, 0x45));
+            : Windows.UI.Color.FromArgb(0xFF, 0x42, 0x42, 0x45)));
+        TitleText.Foreground = BackdropInk.Main(new SolidColorBrush(theme == ElementTheme.Dark
+            ? Microsoft.UI.Colors.White
+            : Windows.UI.Color.FromArgb(0xFF, 0x1B, 0x1B, 0x1B)));
         if (theme != navTheme)
         {
             navTheme = theme;
@@ -370,6 +376,8 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>播放页开着时，按键都先交给它（快捷键不管焦点在哪个按钮上）。</summary>
+    private void OnShadedLoaded(object sender, RoutedEventArgs e) => BackdropInk.OnShadedLoaded(sender, e);
+
     private void OnPreviewKeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
     {
         if (Player.Visibility == Visibility.Visible)
@@ -419,11 +427,25 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    /// <summary>窗口按钮的颜色：在播放页深色的顶栏上用白色，回到别的页面跟着主题。</summary>
+    /// <summary>
+    /// 窗口按钮的颜色：在播放页深色的顶栏上用白色；在首页、媒体库、时间表上跟设置里的“字体颜色”；
+    /// 详情页、设置页盖着标题栏时跟着主题。
+    /// </summary>
     private void CaptionOverVideo(bool video)
     {
         var bar = AppWindow.TitleBar;
-        if (video)
+        var ink = state?.DetailOpen == true || panel == TopPanel.Settings ? null : BackdropInk.Caption;
+        if (!video && ink is { } color)
+        {
+            var white = color.R > 0x80;
+            bar.ButtonForegroundColor = color;
+            bar.ButtonHoverForegroundColor = color;
+            bar.ButtonPressedForegroundColor = color;
+            bar.ButtonHoverBackgroundColor = white ? Windows.UI.Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF) : Windows.UI.Color.FromArgb(0x14, 0, 0, 0);
+            bar.ButtonPressedBackgroundColor = white ? Windows.UI.Color.FromArgb(0x22, 0xFF, 0xFF, 0xFF) : Windows.UI.Color.FromArgb(0x0F, 0, 0, 0);
+            bar.ButtonInactiveForegroundColor = Windows.UI.Color.FromArgb(0x99, color.R, color.G, color.B);
+        }
+        else if (video)
         {
             bar.ButtonForegroundColor = Microsoft.UI.Colors.White;
             bar.ButtonHoverForegroundColor = Microsoft.UI.Colors.White;

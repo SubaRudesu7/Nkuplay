@@ -65,6 +65,7 @@ public sealed partial class HomeView : UserControl
         UpdateBig(state);
         UpdateRecentCard(TopSlot, state.Recents.ElementAtOrDefault(0), ref shownTop);
         UpdateRecentCard(BottomSlot, state.Recents.ElementAtOrDefault(1), ref shownBottom);
+        HistoryHeading.Foreground = BackdropInk.Main(Brush("HomeText"));
         UpdateHistory(state);
         var rotating = Visibility == Visibility.Visible && state.HeroDots.Length > 1;
         if (rotating && !rotate.IsEnabled)
@@ -76,6 +77,8 @@ public sealed partial class HomeView : UserControl
             rotate.Stop();
         }
     }
+
+    private void OnShadedLoaded(object sender, RoutedEventArgs e) => BackdropInk.OnShadedLoaded(sender, e);
 
     private void OnShownChanged()
     {
@@ -317,7 +320,8 @@ public sealed partial class HomeView : UserControl
     private void UpdateHistory(State state)
     {
         var items = state.Recents.Take(HistoryShown).ToList();
-        var key = string.Join("#", items.Select(recent => string.Join("|", recent.Id, recent.Source.Url, recent.Title, recent.Episode,
+        // 字体颜色换了也要重建（条目的字色跟它）。
+        var key = BackdropInk.Color + "#" + string.Join("#", items.Select(recent => string.Join("|", recent.Id, recent.Source.Url, recent.Title, recent.Episode,
             recent.When, recent.Percent, recent.Finished, recent.Poster.Url, recent.Shot.Url)));
         if (key == shownHistory)
         {
@@ -374,8 +378,9 @@ public sealed partial class HomeView : UserControl
         var framed = Shadows.Under(new Border { Width = 84, Height = 118, CornerRadius = new CornerRadius(8), Background = Brush("HomeCardEmpty") }, 12, 4, 0.1f);
         framed.Children.Add(poster);
 
+        // 番名和下面一行压在页面底上：颜色跟“字体颜色”，垫着光或阴影。
         var text = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
-        text.Children.Add(new TextBlock
+        text.Children.Add(BackdropInk.Shade(new TextBlock
         {
             Text = recent.Title,
             FontSize = 14,
@@ -385,14 +390,14 @@ public sealed partial class HomeView : UserControl
             TextWrapping = TextWrapping.Wrap,
             MaxLines = 2,
             TextTrimming = TextTrimming.CharacterEllipsis,
-            Foreground = Brush("HomeText"),
-        });
+            Foreground = BackdropInk.Main(Brush("HomeText")),
+        }));
         var note = Note(recent, withName: false);
         if (recent.When != "")
         {
             note += $" · {recent.When}";
         }
-        text.Children.Add(new TextBlock { Text = note, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = Brush("HomeSub") });
+        text.Children.Add(BackdropInk.Shade(new TextBlock { Text = note, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = BackdropInk.Sub(Brush("HomeSub")) }));
 
         // 右边的“⋯”：指针停在这一条上才出现。
         var more = new Button

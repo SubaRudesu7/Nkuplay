@@ -4,8 +4,8 @@
 //! 的写法（`"shift+right"`），读回来再换成协议的类型。协议改了，旧的设置文件照样读得出。
 
 use nkuplay_protocol::{
-    AfterEnd, Amount, Appearance, Aspect, DanmakuFont, Fill, KeyAction, Keys, LibrarySort, Page,
-    Section, SkipMode, Toggle, Upscale,
+    AfterEnd, Amount, Appearance, Aspect, DanmakuFont, Fill, FontColor, KeyAction, Keys,
+    LibrarySort, Page, Section, SkipMode, Toggle, Upscale,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -21,6 +21,8 @@ pub struct Settings {
     pub start_page: String,
     /// 背景图副本的路径；空的是没选。
     pub background: String,
+    /// 压在页面底上的字用什么颜色。
+    pub font_color: String,
     /// 顶栏的页面，按顺序，各自开没开。
     pub nav: Vec<(String, bool)>,
     pub resume: bool,
@@ -67,6 +69,7 @@ impl Default for Settings {
             appearance: "system".into(),
             start_page: "home".into(),
             background: String::new(),
+            font_color: "auto".into(),
             nav: PAGES.iter().map(|page| (page.to_string(), true)).collect(),
             resume: true,
             auto_fullscreen: false,
@@ -340,6 +343,7 @@ macro_rules! names {
 }
 
 names!(appearance_name, appearance_of, Appearance { System => "system", Light => "light", Dark => "dark" });
+names!(font_color_name, font_color_of, FontColor { Auto => "auto", Black => "black", White => "white" });
 names!(page_name, page_of, Page { Home => "home", Library => "library", Schedule => "schedule" });
 names!(after_end_name, after_end_of, AfterEnd { Next => "next", Loop => "loop", Stop => "stop", Back => "back" });
 names!(skip_mode_name, skip_mode_of, SkipMode { Button => "button", Off => "off", Auto => "auto" });

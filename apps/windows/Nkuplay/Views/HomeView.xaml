@@ -84,8 +84,11 @@
                     </Grid>
                 </Grid>
 
-                <TextBlock Margin="0,32,0,0" Text="观看历史" FontFamily="Segoe UI Variable Display" FontSize="22" FontWeight="Bold"
-                           Foreground="{ThemeResource HomeText}" />
+                <!-- 压在页面底上的字：颜色跟“字体颜色”，下面垫着光或阴影（BackdropInk）。 -->
+                <Grid Margin="0,32,0,0" HorizontalAlignment="Left" Loaded="OnShadedLoaded">
+                    <Border />
+                    <TextBlock x:Name="HistoryHeading" Text="观看历史" FontFamily="Segoe UI Variable Display" FontSize="22" FontWeight="Bold" />
+                </Grid>
                 <!-- 观看历史：4 列、最多 2 行。 -->
                 <Grid x:Name="History" Margin="0,15,0,0" ColumnSpacing="28" RowSpacing="22">
                     <Grid.ColumnDefinitions>

@@ -25,6 +25,9 @@ public sealed class SeriesCard
     public double Progress { get; init; }
     public Visibility ProgressShown => !Finished && Progress > 0 ? Visibility.Visible : Visibility.Collapsed;
     public string ResumeText { get; init; } = "";
+    /// <summary>番名和集数那一行的颜色（跟“字体颜色”；番名在按钮里，按钮自己的字色会盖过页面的）。</summary>
+    public required Brush TitleBrush { get; init; }
+    public required Brush NoteBrush { get; init; }
 }
 
 /// <summary>媒体库页：只有海报墙。顶上正中筛选，右边刷新、“⋯”、添加文件夹。</summary>
@@ -45,6 +48,8 @@ public sealed partial class LibraryView : UserControl
     private bool shownSkeleton;
     private Folder[] shownFolders = [];
     private Series[] shownHidden = [];
+    /// <summary>海报墙上的字按哪种字体颜色配的；换了要重建。</summary>
+    private FontColor shownInk = FontColor.Auto;
     /// <summary>海报墙一格的宽（按窗口宽度算）。</summary>
     private double cardWidth = 190;
     /// <summary>右键菜单开着的那张海报外面的框。</summary>
@@ -63,12 +68,12 @@ public sealed partial class LibraryView : UserControl
                 ring.Visibility = Visibility.Collapsed;
             }
         };
-        // 整页的字色（#1d1d1f，深色是白）：写在页面根上时还取不到页面自己的资源，所以在这里设。
-        Foreground = Brush("LibText");
+        // 整页的字色（#1d1d1f，深色是白；跟“字体颜色”）：写在页面根上时还取不到页面自己的资源，所以在这里设。
+        Foreground = BackdropInk.Main(Brush("LibText"));
         // 分段控件、排序和文件夹的颜色是在代码里按主题取的，换主题时重建。
         ActualThemeChanged += (_, _) =>
         {
-            Foreground = Brush("LibText");
+            Foreground = BackdropInk.Main(Brush("LibText"));
             Filters.Children.Clear();
             Sorts.Children.Clear();
             shownFolders = [];
@@ -104,7 +109,15 @@ public sealed partial class LibraryView : UserControl
             : state.FolderCount == 0
                 ? "添加放番剧的文件夹，里面的每部番都会带着海报显示在这里。"
                 : "还没有找到番剧，点“刷新”重新扫描文件夹。";
-        Message.Visibility = Message.Text == "" ? Visibility.Collapsed : Visibility.Visible;
+        MessageBox.Visibility = Message.Text == "" ? Visibility.Collapsed : Visibility.Visible;
+        // 字体颜色换了：整页字色重配，海报墙重建。
+        if (shownInk != BackdropInk.Color)
+        {
+            shownInk = BackdropInk.Color;
+            Foreground = BackdropInk.Main(Brush("LibText"));
+            shownSeries = [];
+        }
+        Message.Foreground = BackdropInk.Sub(Brush("LibSub"));
 
         if (skeleton)
         {
@@ -113,7 +126,7 @@ public sealed partial class LibraryView : UserControl
                 shownSkeleton = true;
                 shownSeries = [];
                 Wall.ItemTemplate = (DataTemplate)Resources["SkeletonTemplate"];
-                Wall.ItemsSource = Enumerable.Range(0, Columns).Select(i => new SeriesCard { Id = i, Title = "" }).ToList();
+                Wall.ItemsSource = Enumerable.Range(0, Columns).Select(i => new SeriesCard { Id = i, Title = "", TitleBrush = Brush("LibText"), NoteBrush = Brush("LibSub") }).ToList();
             }
             return;
         }
@@ -124,6 +137,8 @@ public sealed partial class LibraryView : UserControl
         shownSkeleton = false;
         shownSeries = state.LibraryShown;
         Wall.ItemTemplate = (DataTemplate)Resources["SeriesTemplate"];
+        var title = BackdropInk.Main(Brush("LibText"));
+        var note = BackdropInk.Sub(Brush("LibSub"));
         Wall.ItemsSource = state.LibraryShown.Select(show => new SeriesCard
         {
             Id = show.Id,
@@ -135,6 +150,8 @@ public sealed partial class LibraryView : UserControl
             Finished = show.Finished,
             Progress = show.Bar,
             ResumeText = $"继续第 {show.ResumeNumber} 话",
+            TitleBrush = title,
+            NoteBrush = note,
         }).ToList();
     }
 
@@ -483,6 +500,8 @@ public sealed partial class LibraryView : UserControl
         && ((ResourceDictionary)theme).TryGetValue(key, out var value)
             ? (Brush)value
             : (Brush)Application.Current.Resources[key];
+
+    private void OnShadedLoaded(object sender, RoutedEventArgs e) => BackdropInk.OnShadedLoaded(sender, e);
 
     private static long IdOf(object sender) => sender is FrameworkElement { Tag: long id } ? id : -1;
 

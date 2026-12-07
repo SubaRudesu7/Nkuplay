@@ -358,6 +358,7 @@ impl NkuplayEngine {
         let state = &mut self.state;
         state.appearance = settings::appearance_of(&s.appearance);
         state.start_page = settings::page_of(&s.start_page);
+        state.font_color = settings::font_color_of(&s.font_color);
         // 副本被删了就当没选。
         state.background = Some(Path::new(&s.background))
             .filter(|path| !s.background.is_empty() && path.is_file())

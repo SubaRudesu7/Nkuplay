@@ -71,6 +71,11 @@ public sealed partial class MainWindow : Window
         {
             if (args.DidPresenterChange)
             {
+                // 不是从 SetFullscreen 出的全屏（比如系统换回了普通窗口）也要把标题栏延伸回来。
+                if (!IsFullscreen)
+                {
+                    RestoreTitleBar();
+                }
                 Player.FullscreenChanged(IsFullscreen);
             }
             // 全屏进出、标题栏收起展开以后窗口按钮的宽度会变，重新量一次。
@@ -117,10 +122,45 @@ public sealed partial class MainWindow : Window
 
     internal void SetFullscreen(bool on)
     {
-        if (on != IsFullscreen)
+        if (on == IsFullscreen)
         {
-            AppWindow.SetPresenter(on ? AppWindowPresenterKind.FullScreen : AppWindowPresenterKind.Overlapped);
+            return;
         }
+        if (on)
+        {
+            // 内容延伸进标题栏时，全屏后 WinUI 在最顶上留一行 1 像素的白线（microsoft-ui-xaml#12138），进全屏前先关掉延伸。
+            ExtendsContentIntoTitleBar = false;
+            AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
+            if (!IsFullscreen)
+            {
+                RestoreTitleBar();
+            }
+        }
+        else
+        {
+            AppWindow.SetPresenter(AppWindowPresenterKind.Overlapped);
+            RestoreTitleBar();
+        }
+    }
+
+    /// <summary>
+    /// 出了全屏把内容重新延伸进标题栏。再打开延伸时 WinUI 不会重做第一次做的事：
+    /// 窗口按钮的透明底、拖动区域、标题栏高度都要自己补回来。
+    /// </summary>
+    private void RestoreTitleBar()
+    {
+        if (ExtendsContentIntoTitleBar)
+        {
+            return;
+        }
+        ExtendsContentIntoTitleBar = true;
+        var bar = AppWindow.TitleBar;
+        bar.ButtonBackgroundColor = Microsoft.UI.Colors.Transparent;
+        bar.ButtonInactiveBackgroundColor = Microsoft.UI.Colors.Transparent;
+        titleDrag = null;
+        UpdateDrag();
+        CaptionOverVideo(Player.Visibility == Visibility.Visible);
+        UpdateCaption(force: true);
     }
 
     /// <summary>选一个视频文件打开。</summary>
@@ -288,26 +328,13 @@ public sealed partial class MainWindow : Window
         UpdateCaption();
     }
 
-    /// <summary>三页共用的底：没选图时是白底（深色 #202020），选了图时顶上一条渐变托住标题栏。</summary>
+    /// <summary>三页共用的底：没选图时是白底（深色 #202020）；选了图时图盖住它，标题栏那一行全透明。</summary>
     private void PaintBackdrop()
     {
         var dark = Root.ActualTheme == ElementTheme.Dark;
-        var ground = dark ? Windows.UI.Color.FromArgb(0xFF, 0x20, 0x20, 0x20) : Windows.UI.Color.FromArgb(0xFF, 0xFB, 0xFB, 0xFD);
-        BackPlain.Background = new SolidColorBrush(ground);
-        var top = ground;
-        top.A = 0xCC;
-        var clear = ground;
-        clear.A = 0;
-        BackFade.Background = new LinearGradientBrush
-        {
-            StartPoint = new Windows.Foundation.Point(0, 0),
-            EndPoint = new Windows.Foundation.Point(0, 1),
-            GradientStops =
-            {
-                new GradientStop { Color = top, Offset = 0 },
-                new GradientStop { Color = clear, Offset = 1 },
-            },
-        };
+        BackPlain.Background = new SolidColorBrush(dark
+            ? Windows.UI.Color.FromArgb(0xFF, 0x20, 0x20, 0x20)
+            : Windows.UI.Color.FromArgb(0xFF, 0xFB, 0xFB, 0xFD));
     }
 
     /// <summary>换背景图；地址是空的就回到白底。</summary>
@@ -319,7 +346,6 @@ public sealed partial class MainWindow : Window
         }
         background = url;
         BackImage.Source = url == "" ? null : new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(url));
-        BackFade.Visibility = url == "" ? Visibility.Collapsed : Visibility.Visible;
     }
 
     /// <summary>播放页开着时，按键都先交给它（快捷键不管焦点在哪个按钮上）。</summary>
@@ -355,11 +381,16 @@ public sealed partial class MainWindow : Window
     /// <summary>
     /// 窗口按钮藏不藏：播放页上把标题栏收起来，右上角的三个按钮一直不出来（和原版一样，顶栏右上角什么都没有）。
     /// </summary>
-    private void UpdateCaption()
+    private void UpdateCaption(bool force = false)
     {
+        // 全屏时内容没延伸进标题栏（见 SetFullscreen），这时设标题栏高度不起作用，出全屏时 RestoreTitleBar 再补。
+        if (!ExtendsContentIntoTitleBar)
+        {
+            return;
+        }
         var immersive = Player.Visibility == Visibility.Visible;
         var option = immersive ? TitleBarHeightOption.Collapsed : TitleBarHeightOption.Tall;
-        if (AppWindow.TitleBar.PreferredHeightOption != option)
+        if (force || AppWindow.TitleBar.PreferredHeightOption != option)
         {
             AppWindow.TitleBar.PreferredHeightOption = option;
             // 标题栏展开回来时窗口按钮重新占地方，右边的留白跟着变（这时窗口大小没变，不会有 SizeChanged）。

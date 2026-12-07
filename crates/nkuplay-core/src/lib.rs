@@ -27,10 +27,10 @@ use nkuplay_mpv::{DanmakuComment, DanmakuMode};
 use nkuplay_protocol::{
     AfterEnd, Amount, Appearance, Aspect, Backdrop, BarStay, CommandError, DanmakuFont,
     DanmakuStatus, DayChip, DetailComment, DetailEpisode, DetailFact, DetailGroup, DetailScoreRow,
-    DetailScoreSite, DetailTag, DetailVersion, DetailVersions, Effect, Fill, Folder, HoldRate,
-    HomeMark, HomeShow, KeyAction, LibraryFilter, LibrarySort, Link, MediaSource, Page, PlayPhase,
-    Playback, Recent, Schedule, ScheduleRow, Section, SeekStep, Series, ShinAnime, ShinStatus,
-    SkipMode, State, Toggle, Upscale, Weekday,
+    DetailScoreSite, DetailTag, DetailVersion, DetailVersions, Effect, Fill, Folder, FontColor,
+    HoldRate, HomeMark, HomeShow, KeyAction, LibraryFilter, LibrarySort, Link, MediaSource, Page,
+    PlayPhase, Playback, Recent, Schedule, ScheduleRow, Section, SeekStep, Series, ShinAnime,
+    ShinStatus, SkipMode, State, Toggle, Upscale, Weekday,
 };
 use shin::Season;
 use std::collections::{HashMap, HashSet};
@@ -642,6 +642,7 @@ impl NkuplayEngine {
                 account_problem: String::new(),
                 account_watching: Vec::new(),
                 background: String::new(),
+                font_color: FontColor::Auto,
                 nav: Vec::new(),
                 nav_shown: Vec::new(),
                 resume: true,
@@ -2190,6 +2191,11 @@ impl nkuplay_protocol::Commands for NkuplayEngine {
         Ok(())
     }
 
+    fn set_font_color(&mut self, color: FontColor) -> Result<(), CommandError> {
+        self.edit_settings(|s| s.font_color = settings::font_color_name(&color).into());
+        Ok(())
+    }
+
     fn set_start_page(&mut self, page: Page) -> Result<(), CommandError> {
         self.edit_settings(|s| s.start_page = settings::page_name(&page).into());
         Ok(())
@@ -3314,6 +3320,11 @@ mod tests {
         assert!(picture.0.exists());
         engine.clear_background().unwrap();
         assert_eq!(engine.state.background, "");
+        // 字体颜色和背景图各管各的，换回白底也不变。
+        assert_eq!(engine.state.font_color, FontColor::Auto);
+        engine.set_font_color(FontColor::White).unwrap();
+        assert_eq!(engine.state.font_color, FontColor::White);
+        assert_eq!(engine.settings.font_color, "white");
         assert_eq!(
             std::fs::read_dir(data.0.join("backgrounds"))
                 .unwrap()

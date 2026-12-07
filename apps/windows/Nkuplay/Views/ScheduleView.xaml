@@ -9,13 +9,22 @@
          左上是日期和星期，左边是那天的列表，右边窄栏是后一天的前几部。星期、列表、窄栏是玻璃。
          字和胶囊的颜色按深浅主题在代码里配。 -->
     <Grid x:Name="Root" SizeChanged="OnSized">
-        <!-- 左上：“12月4日 星期五”、大字“今天”、“17 部 · 3 部未播”。 -->
+        <!-- 左上：“12月4日 星期五”、大字“今天”、“17 部 · 3 部未播”。压在页面底上：颜色跟“字体颜色”，垫着光或阴影（BackdropInk）。 -->
         <StackPanel Margin="56,80,0,0" HorizontalAlignment="Left" VerticalAlignment="Top">
-            <TextBlock x:Name="DateText" FontSize="14" FontWeight="SemiBold" />
-            <TextBlock x:Name="DayTitle" Margin="0,2,0,0" FontSize="52" FontWeight="Bold" CharacterSpacing="-20" LineHeight="57"
-                       LineStackingStrategy="BlockLineHeight"
-                       FontFamily="Segoe UI Variable Display, Microsoft YaHei UI" />
-            <TextBlock x:Name="CountText" Margin="0,6,0,0" FontSize="14" />
+            <Grid HorizontalAlignment="Left" Loaded="OnShadedLoaded">
+                <Border />
+                <TextBlock x:Name="DateText" FontSize="14" FontWeight="SemiBold" />
+            </Grid>
+            <Grid Margin="0,2,0,0" HorizontalAlignment="Left" Loaded="OnShadedLoaded">
+                <Border />
+                <TextBlock x:Name="DayTitle" FontSize="52" FontWeight="Bold" CharacterSpacing="-20" LineHeight="57"
+                           LineStackingStrategy="BlockLineHeight"
+                           FontFamily="Segoe UI Variable Display, Microsoft YaHei UI" />
+            </Grid>
+            <Grid Margin="0,6,0,0" HorizontalAlignment="Left" Loaded="OnShadedLoaded">
+                <Border />
+                <TextBlock x:Name="CountText" FontSize="14" />
+            </Grid>
         </StackPanel>
 
         <!-- 星期切换：玻璃胶囊里一排，当天写“今天”，选中的是白底。 -->

@@ -186,6 +186,7 @@ public sealed partial class SettingsView : UserControl
             Ui.Card(
                 Ui.Row("主题", binder.Segmented(Enum.GetValues<Appearance>(), Labels.Of, s => s.Appearance, a => new Command.SetAppearance(a))),
                 Ui.Row("背景", BackgroundButton()),
+                Ui.Row("字体颜色", FontColorButton()),
                 Ui.Row("语言", language),
                 Ui.Row("启动时打开", binder.Combo(Enum.GetValues<Page>(), Labels.Of, s => s.StartPage, p => new Command.SetStartPage(p), 160))),
             Ui.Section("顶栏"),
@@ -199,21 +200,7 @@ public sealed partial class SettingsView : UserControl
     /// </summary>
     private Button BackgroundButton()
     {
-        var label = new TextBlock { Text = "默认", FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
-        var button = new Button
-        {
-            Content = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Spacing = 14,
-                Children = { label, Ui.Glyph("", 11) },
-            },
-            Height = 32,
-            Padding = new Thickness(12, 0, 10, 0),
-            CornerRadius = new CornerRadius(6),
-            HorizontalAlignment = HorizontalAlignment.Right,
-        };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, "背景");
+        var (button, label) = MenuButton("背景");
         var custom = false;
         binder.OnUpdate(state =>
         {
@@ -234,13 +221,69 @@ public sealed partial class SettingsView : UserControl
         // 选中的那项淡强调色底。
         menu.Opening += (_, _) =>
         {
-            var on = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(0x1F, 0x00, 0x5F, 0xB8));
-            plain.Background = custom ? null : on;
-            mine.Background = custom ? on : null;
+            plain.Background = custom ? null : Chosen();
+            mine.Background = custom ? Chosen() : null;
         };
         button.Flyout = menu;
         return button;
     }
+
+    /// <summary>
+    /// 字体颜色（定稿 design/player/s-fontcolor.png、s-fontcolor-open.png）：和“背景”一样的按钮和往下弹的纯文字菜单，
+    /// 默认 / 黑色 / 白色。管直接压在页面底上的字，玻璃胶囊里的字不变。
+    /// </summary>
+    private Button FontColorButton()
+    {
+        var (button, label) = MenuButton("字体颜色");
+        var current = FontColor.Auto;
+        binder.OnUpdate(state =>
+        {
+            current = state.FontColor;
+            label.Text = Labels.Of(current);
+        });
+        var menu = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.BottomEdgeAlignedRight };
+        var items = Enum.GetValues<FontColor>()
+            .Select(color => (color, item: MenuItem(Labels.Of(color), () => Send(new Command.SetFontColor(color)))))
+            .ToList();
+        foreach (var (_, item) in items)
+        {
+            menu.Items.Add(item);
+        }
+        menu.Opening += (_, _) =>
+        {
+            foreach (var (color, item) in items)
+            {
+                item.Background = color == current ? Chosen() : null;
+            }
+        };
+        button.Flyout = menu;
+        return button;
+    }
+
+    /// <summary>右边一个写着现在选了什么、带“⌄”的按钮（“背景”“字体颜色”），点开是往下弹的菜单。</summary>
+    private static (Button Button, TextBlock Label) MenuButton(string name)
+    {
+        var label = new TextBlock { Text = "默认", FontSize = 13, VerticalAlignment = VerticalAlignment.Center };
+        var button = new Button
+        {
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 14,
+                Children = { label, Ui.Glyph("", 11) },
+            },
+            Height = 32,
+            Padding = new Thickness(12, 0, 10, 0),
+            CornerRadius = new CornerRadius(6),
+            HorizontalAlignment = HorizontalAlignment.Right,
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, name);
+        return (button, label);
+    }
+
+    /// <summary>菜单里选中的那项的淡强调色底。</summary>
+    private static Microsoft.UI.Xaml.Media.SolidColorBrush Chosen() =>
+        new(Windows.UI.Color.FromArgb(0x1F, 0x00, 0x5F, 0xB8));
 
     /// <summary>背景菜单里的一项：36 高的纯文字。</summary>
     private static MenuFlyoutItem MenuItem(string text, Action click)

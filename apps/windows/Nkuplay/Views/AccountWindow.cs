@@ -1,6 +1,4 @@
-using System.Runtime.InteropServices;
 using Microsoft.UI.Text;
-using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -10,7 +8,6 @@ using Microsoft.UI.Xaml.Shapes;
 using Nkuplay.Host;
 using uniffi.nkuplay_protocol;
 using Windows.Foundation;
-using Windows.Graphics;
 using Windows.UI;
 
 namespace Nkuplay.Views;
@@ -20,7 +17,7 @@ namespace Nkuplay.Views;
 /// 高度贴着内容，底是调淡的亚克力。登录前是“Bangumi 登录”和“令牌登录”（login-1），浏览器授权时转圈（login-2），
 /// 令牌登录（login-4），登录后是观看记录（login-3）。内容跟着引擎的状态换。
 /// </summary>
-internal sealed partial class AccountWindow : Window
+internal sealed partial class AccountWindow : SmallWindow
 {
     /// <summary>登录前和登录后的宽度。</summary>
     private const double NarrowWidth = 300, WideWidth = 340;
@@ -28,88 +25,19 @@ internal sealed partial class AccountWindow : Window
     private const int RowsShown = 5;
 
     private static readonly SolidColorBrush Accent = Brush(0xFF, 0x00, 0x5F, 0xB8);
-    private static readonly SolidColorBrush Clear = Brush(0, 0, 0, 0);
 
     private readonly EngineHost engine;
-    private readonly Window owner;
-    private readonly bool dark;
-    private readonly Grid root = new();
-    private readonly TextBlock heading = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(14, 0, 0, 0) };
-    private readonly Border dragArea = new() { Background = Clear };
-    private readonly Border body = new();
     /// <summary>令牌登录那一页开着。</summary>
     private bool tokenMode;
     private TextBox? tokenBox;
     /// <summary>上次画的是什么；没变时不重画（重画会丢掉输入框里的字）。</summary>
     private string shown = "";
     private State? state;
-    /// <summary>现在的宽度（登录前窄、登录后宽），和内容要的高度。</summary>
-    private double width = NarrowWidth;
-    private double content;
-    /// <summary>改了外框、还在等页面跟着变大小：这时页面的大小还是旧的，不能拿来算。</summary>
-    private bool resizing;
 
     internal AccountWindow(EngineHost engine, Window owner, bool dark)
+        : base(owner, dark, NarrowWidth)
     {
         this.engine = engine;
-        this.owner = owner;
-        this.dark = dark;
-        Title = "Nkuplay";
-        SystemBackdrop = new ThinAcrylic(dark);
-        ExtendsContentIntoTitleBar = true;
-
-        root.RequestedTheme = dark ? ElementTheme.Dark : ElementTheme.Light;
-        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(32) });
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        // 顶上一行：标题、空处拖动、右边 ×。
-        var bar = new Grid();
-        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        bar.Children.Add(heading);
-        Grid.SetColumn(dragArea, 1);
-        bar.Children.Add(dragArea);
-        var close = new Button
-        {
-            Width = 46,
-            Height = 32,
-            Padding = new Thickness(0),
-            CornerRadius = new CornerRadius(0),
-            Background = Clear,
-            BorderThickness = new Thickness(0),
-            Content = new FontIcon { Glyph = "", FontSize = 10 },
-        };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(close, "关闭");
-        close.Click += (_, _) => Close();
-        Grid.SetColumn(close, 2);
-        bar.Children.Add(close);
-        root.Children.Add(bar);
-        Grid.SetRow(body, 1);
-        root.Children.Add(body);
-        root.KeyDown += OnKey;
-        // 按钮的模板套上以前量出来的高度不准：内容排好以后按实际的高度再调一次。
-        body.SizeChanged += (_, e) =>
-        {
-            content = e.NewSize.Height;
-            Resize();
-        };
-        root.SizeChanged += (_, _) =>
-        {
-            resizing = false;
-            Resize();
-        };
-        Content = root;
-        SetTitleBar(dragArea);
-
-        // 没有系统的标题栏和窗口按钮，不能拉大小，不在任务栏和 Alt+Tab 里；跟着主窗口（主窗口在前它就在前）。
-        var presenter = OverlappedPresenter.Create();
-        presenter.IsResizable = false;
-        presenter.IsMaximizable = false;
-        presenter.IsMinimizable = false;
-        presenter.SetBorderAndTitleBar(true, false);
-        AppWindow.SetPresenter(presenter);
-        AppWindow.IsShownInSwitchers = false;
-        SetWindowLongPtr(WinRT.Interop.WindowNative.GetWindowHandle(this), -8, WinRT.Interop.WindowNative.GetWindowHandle(owner));
     }
 
     /// <summary>打开（已经开着就拿到前面）。</summary>
@@ -141,25 +69,25 @@ internal sealed partial class AccountWindow : Window
         FrameworkElement page;
         if (signedIn)
         {
-            heading.Text = "观看记录";
+            Heading = "观看记录";
             page = WatchingPage(state);
         }
         else if (state.AccountPhase is AccountPhase.Authorizing or AccountPhase.Checking)
         {
-            heading.Text = "登录";
+            Heading = "登录";
             page = WaitingPage(state.AccountPhase == AccountPhase.Authorizing ? "在浏览器中授权" : "正在登录");
         }
         else if (tokenMode)
         {
-            heading.Text = "令牌登录";
+            Heading = "令牌登录";
             page = TokenPage(state);
         }
         else
         {
-            heading.Text = "登录";
+            Heading = "登录";
             page = LoginPage(state);
         }
-        body.Child = page;
+        Body.Child = page;
         Fit(signedIn ? WideWidth : NarrowWidth);
     }
 
@@ -298,7 +226,7 @@ internal sealed partial class AccountWindow : Window
         {
             return page;
         }
-        page.Children.Add(new Border { Height = 1, Margin = new Thickness(16, 0, 16, 0), Background = dark ? Brush(0x14, 0xFF, 0xFF, 0xFF) : Brush(0x12, 0, 0, 0) });
+        page.Children.Add(new Border { Height = 1, Margin = new Thickness(16, 0, 16, 0), Background = Dark ? Brush(0x14, 0xFF, 0xFF, 0xFF) : Brush(0x12, 0, 0, 0) });
         var rows = new StackPanel { Padding = new Thickness(8, 6, 8, 8) };
         foreach (var show in state.AccountWatching)
         {
@@ -315,7 +243,7 @@ internal sealed partial class AccountWindow : Window
         var row = new Grid { Padding = new Thickness(8, 6, 8, 6), ColumnSpacing = 12, CornerRadius = new CornerRadius(6), Background = Clear };
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(34) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var poster = new Border { Width = 34, Height = 48, CornerRadius = new CornerRadius(4), Background = dark ? Brush(0x1F, 0xFF, 0xFF, 0xFF) : Brush(0x14, 0, 0, 0) };
+        var poster = new Border { Width = 34, Height = 48, CornerRadius = new CornerRadius(4), Background = Dark ? Brush(0x1F, 0xFF, 0xFF, 0xFF) : Brush(0x14, 0, 0, 0) };
         if (show.HasPoster)
         {
             poster.Background = new ImageBrush { Stretch = Stretch.UniformToFill, ImageSource = new BitmapImage(new Uri(show.Poster.Url)) };
@@ -334,17 +262,17 @@ internal sealed partial class AccountWindow : Window
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(36) });
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         line.Children.Add(new TextBlock { Text = show.Total > 0 ? $"{show.Watched} / {show.Total}" : $"{show.Watched}", FontSize = 12, Foreground = Sub() });
-        var track = new Grid { Height = 3, CornerRadius = new CornerRadius(2), VerticalAlignment = VerticalAlignment.Center, Background = dark ? Brush(0x24, 0xFF, 0xFF, 0xFF) : Brush(0x14, 0, 0, 0) };
+        var track = new Grid { Height = 3, CornerRadius = new CornerRadius(2), VerticalAlignment = VerticalAlignment.Center, Background = Dark ? Brush(0x24, 0xFF, 0xFF, 0xFF) : Brush(0x14, 0, 0, 0) };
         track.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(show.Bar, 0.0001), GridUnitType.Star) });
         track.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(1 - show.Bar, 0.0001), GridUnitType.Star) });
-        track.Children.Add(new Border { Background = dark ? Brush(0xFF, 0x60, 0xCD, 0xFF) : Accent });
+        track.Children.Add(new Border { Background = Dark ? Brush(0xFF, 0x60, 0xCD, 0xFF) : Accent });
         Grid.SetColumn(track, 1);
         line.Children.Add(track);
         text.Children.Add(line);
         Grid.SetColumn(text, 1);
         row.Children.Add(text);
         // 指针停上去淡淡一层。
-        row.PointerEntered += (_, _) => row.Background = dark ? Brush(0x0F, 0xFF, 0xFF, 0xFF) : Brush(0x0A, 0, 0, 0);
+        row.PointerEntered += (_, _) => row.Background = Dark ? Brush(0x0F, 0xFF, 0xFF, 0xFF) : Brush(0x0A, 0, 0, 0);
         row.PointerExited += (_, _) => row.Background = Clear;
         return row;
     }
@@ -384,7 +312,7 @@ internal sealed partial class AccountWindow : Window
             Background = Clear,
             BorderThickness = new Thickness(0),
             CornerRadius = new CornerRadius(5),
-            Foreground = dark ? Brush(0xFF, 0x60, 0xCD, 0xFF) : Accent,
+            Foreground = Dark ? Brush(0xFF, 0x60, 0xCD, 0xFF) : Accent,
         };
         button.Resources["ButtonForegroundPointerOver"] = button.Foreground;
         button.Resources["ButtonForegroundPressed"] = button.Foreground;
@@ -439,12 +367,10 @@ internal sealed partial class AccountWindow : Window
                 FontSize = 12,
                 Margin = new Thickness(0, 10, 0, 0),
                 HorizontalAlignment = HorizontalAlignment.Center,
-                Foreground = dark ? Brush(0xFF, 0xFF, 0x99, 0xA4) : Brush(0xFF, 0xC4, 0x2B, 0x1C),
+                Foreground = Dark ? Brush(0xFF, 0xFF, 0x99, 0xA4) : Brush(0xFF, 0xC4, 0x2B, 0x1C),
             });
         }
     }
-
-    private SolidColorBrush Sub() => dark ? Brush(0xFF, 0x98, 0x98, 0x9D) : Brush(0xFF, 0x6E, 0x6E, 0x73);
 
     /// <summary>按现在的状态重画（切换令牌登录这种只在界面上的）。</summary>
     private void Refresh()
@@ -455,61 +381,4 @@ internal sealed partial class AccountWindow : Window
             Update(state);
         }
     }
-
-    private void OnKey(object sender, KeyRoutedEventArgs e)
-    {
-        if (e.Key == Windows.System.VirtualKey.Escape)
-        {
-            Close();
-            e.Handled = true;
-        }
-    }
-
-    /// <summary>宽度定死，高度贴着内容；居中在主窗口上。</summary>
-    private void Fit(double width)
-    {
-        this.width = width;
-        body.Measure(new Size(width, double.PositiveInfinity));
-        content = body.DesiredSize.Height;
-        Resize();
-    }
-
-    /// <summary>
-    /// 按内容的高度定窗口大小，居中在主窗口上。
-    /// 没有标题栏的窗口按“客户区”定大小会多出一截（系统还算着标题栏），所以排好以后按页面实际的大小再改外框。
-    /// </summary>
-    private void Resize()
-    {
-        if (resizing)
-        {
-            return;
-        }
-        var scale = owner.Content?.XamlRoot?.RasterizationScale ?? 1.0;
-        var height = 32 + content;
-        if (root.ActualHeight <= 0)
-        {
-            AppWindow.ResizeClient(new SizeInt32((int)Math.Round(width * scale), (int)Math.Round(height * scale)));
-        }
-        else
-        {
-            var dw = (int)Math.Round((width - root.ActualWidth) * scale);
-            var dh = (int)Math.Round((height - root.ActualHeight) * scale);
-            if (dw != 0 || dh != 0)
-            {
-                resizing = true;
-                var outer = AppWindow.Size;
-                AppWindow.Resize(new SizeInt32(outer.Width + dw, outer.Height + dh));
-            }
-        }
-        var size = AppWindow.Size;
-        var main = owner.AppWindow;
-        AppWindow.Move(new PointInt32(
-            main.Position.X + (main.Size.Width - size.Width) / 2,
-            main.Position.Y + (main.Size.Height - size.Height) / 2));
-    }
-
-    private static SolidColorBrush Brush(byte a, byte r, byte g, byte b) => new(Color.FromArgb(a, r, g, b));
-
-    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
-    private static extern IntPtr SetWindowLongPtr(IntPtr window, int index, IntPtr value);
 }

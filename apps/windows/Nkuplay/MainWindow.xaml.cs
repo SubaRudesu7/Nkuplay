@@ -328,26 +328,13 @@ public sealed partial class MainWindow : Window
         UpdateCaption();
     }
 
-    /// <summary>三页共用的底：没选图时是白底（深色 #202020），选了图时顶上一条渐变托住标题栏。</summary>
+    /// <summary>三页共用的底：没选图时是白底（深色 #202020）；选了图时图盖住它，标题栏那一行全透明。</summary>
     private void PaintBackdrop()
     {
         var dark = Root.ActualTheme == ElementTheme.Dark;
-        var ground = dark ? Windows.UI.Color.FromArgb(0xFF, 0x20, 0x20, 0x20) : Windows.UI.Color.FromArgb(0xFF, 0xFB, 0xFB, 0xFD);
-        BackPlain.Background = new SolidColorBrush(ground);
-        var top = ground;
-        top.A = 0xCC;
-        var clear = ground;
-        clear.A = 0;
-        BackFade.Background = new LinearGradientBrush
-        {
-            StartPoint = new Windows.Foundation.Point(0, 0),
-            EndPoint = new Windows.Foundation.Point(0, 1),
-            GradientStops =
-            {
-                new GradientStop { Color = top, Offset = 0 },
-                new GradientStop { Color = clear, Offset = 1 },
-            },
-        };
+        BackPlain.Background = new SolidColorBrush(dark
+            ? Windows.UI.Color.FromArgb(0xFF, 0x20, 0x20, 0x20)
+            : Windows.UI.Color.FromArgb(0xFF, 0xFB, 0xFB, 0xFD));
     }
 
     /// <summary>换背景图；地址是空的就回到白底。</summary>
@@ -359,7 +346,6 @@ public sealed partial class MainWindow : Window
         }
         background = url;
         BackImage.Source = url == "" ? null : new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(url));
-        BackFade.Visibility = url == "" ? Visibility.Collapsed : Visibility.Visible;
     }
 
     /// <summary>播放页开着时，按键都先交给它（快捷键不管焦点在哪个按钮上）。</summary>

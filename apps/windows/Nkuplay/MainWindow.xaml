@@ -19,11 +19,10 @@
         </Grid.RowDefinitions>
 
         <!-- 首页、媒体库、新番时间表共用的底：白底 #fbfbfd（深色 #202020）；用户选了背景图时图铺满窗口、保持原色，
-             只在顶上 110 盖一条从 80% 的底色到透明的渐变托住标题栏。三页自己不画底色。 -->
+             标题栏那一行也不盖东西（全透明）。三页自己不画底色。 -->
         <Grid x:Name="Backdrop" Grid.Row="0" Grid.RowSpan="2">
             <Border x:Name="BackPlain" />
             <Image x:Name="BackImage" Stretch="UniformToFill" HorizontalAlignment="Center" VerticalAlignment="Center" />
-            <Border x:Name="BackFade" Height="110" VerticalAlignment="Top" Visibility="Collapsed" />
         </Grid>
 
         <!-- 首页从窗口最上面开始：底色铺到标题栏下面，内容从标题栏下面开始。 -->

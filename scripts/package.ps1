@@ -37,8 +37,17 @@ if (Test-Path $out) { Remove-Item -Recurse -Force $out }
 # 带冒号的参数要加引号：传给函数时会被拆成 `-p:` 和 `Platform=x64`，PowerShell 7 不会再拼回去。
 Invoke-Checked dotnet publish $project -c Release "-p:Platform=x64" --self-contained true -o $app
 
-# 调试符号不发；许可证放在 exe 旁边：本项目 MIT，libmpv LGPL。
+# 调试符号和读调试符号的 DiaSymReader 不发。
 Get-ChildItem $app -Recurse -Filter *.pdb | Remove-Item -Force
+Remove-Item "$app\Microsoft.DiaSymReader.Native.amd64.dll" -ErrorAction SilentlyContinue
+# WinUI 自带 80 多种语言的系统文字（.mui），工程里的 SatelliteResourceLanguages 管不到；只留中文和英文。
+$keep = "zh-CN", "zh-TW", "en-us", "en-GB"
+Get-ChildItem $app -Directory | Where-Object {
+    $files = @(Get-ChildItem $_.FullName -Recurse -File)
+    $keep -notcontains $_.Name -and $files.Count -gt 0 -and @($files | Where-Object { $_.Extension -ne ".mui" }).Count -eq 0
+} | Remove-Item -Recurse -Force
+
+# 许可证放在 exe 旁边：本项目 MIT，libmpv LGPL。
 Copy-Item LICENSE "$app\LICENSE.txt"
 Copy-Item "$libmpv\LICENSE.LGPL" "$app\LICENSE.LGPL"
 foreach ($file in "Nkuplay.exe", "Nkuplay.pri", "App.xbf", "nkuplay_ffi.dll", "libmpv-2.dll") {

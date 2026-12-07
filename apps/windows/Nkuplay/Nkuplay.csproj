@@ -32,6 +32,8 @@
     <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
     <!-- 发布时裁掉 .NET 和 Windows SDK 投影里用不到的代码。 -->
     <PublishTrimmed>true</PublishTrimmed>
+    <!-- .NET 自己的资源只留中文和英文。 -->
+    <SatelliteResourceLanguages>zh-Hans;en</SatelliteResourceLanguages>
   </PropertyGroup>
 
   <ItemGroup>

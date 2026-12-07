@@ -108,5 +108,5 @@ jobs:
           $version = "${{ steps.version.outputs.version }}"
           gh release create $env:GITHUB_REF_NAME `
             "target/package/Nkuplay-$version-win-x64.zip" `
-            "target/package/Nkuplay-$version-setup.exe" `
+            "target/package/Nkuplay-$version-win-x64-setup.exe" `
             --draft --title "Nkuplay $version" --generate-notes

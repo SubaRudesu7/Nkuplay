@@ -42,7 +42,7 @@
 
 到 [Releases](https://github.com/SubaRudesu7/Nkuplay/releases/latest) 下载：
 
-- **安装包** `Nkuplay-<版本>-setup.exe`：装到 `%LOCALAPPDATA%\Programs\Nkuplay`，不需要管理员权限。
+- **安装包** `Nkuplay-<版本>-win-x64-setup.exe`：装到 `%LOCALAPPDATA%\Programs\Nkuplay`，不需要管理员权限。
 - **便携版** `Nkuplay-<版本>-win-x64.zip`：解压后运行 `Nkuplay\Nkuplay.exe`。
 
 不需要另外安装 .NET。系统要求：Windows 10 2004（19041）或更高版本，64 位。

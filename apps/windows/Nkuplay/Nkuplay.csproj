@@ -30,10 +30,16 @@
     <OutputPath>$(RepoRoot)target\windows\$(Configuration)\</OutputPath>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
+    <!-- 发布时裁掉 .NET 和 Windows SDK 投影里用不到的代码。 -->
+    <PublishTrimmed>true</PublishTrimmed>
+    <!-- .NET 自己的资源只留中文和英文。 -->
+    <SatelliteResourceLanguages>zh-Hans;en</SatelliteResourceLanguages>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.0" />
+    <!-- 不用整个 Microsoft.WindowsAppSDK：那样会带上 AI、机器学习（onnxruntime、DirectML）、搜索、小组件，
+         发布包大几十 MB。WinUI 会顺带引用它要的 Foundation、InteractiveExperiences（窗口、标题栏）。 -->
+    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.0" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.3231" />
   </ItemGroup>
 

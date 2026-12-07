@@ -570,7 +570,7 @@ dependencies = [
 
 [[package]]
 name = "nkuplay-bangumi"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "nkuplay-net",
  "serde",
@@ -580,14 +580,14 @@ dependencies = [
 
 [[package]]
 name = "nkuplay-bindgen"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "uniffi",
 ]
 
 [[package]]
 name = "nkuplay-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "keyring",
@@ -607,7 +607,7 @@ dependencies = [
 
 [[package]]
 name = "nkuplay-dandanplay"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.22.1",
  "md-5",
@@ -620,7 +620,7 @@ dependencies = [
 
 [[package]]
 name = "nkuplay-danmaku"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "regex",
  "ttf-parser",
@@ -628,7 +628,7 @@ dependencies = [
 
 [[package]]
 name = "nkuplay-ffi"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "nkuplay-core",
  "nkuplay-mpv",
@@ -639,7 +639,7 @@ dependencies = [
 
 [[package]]
 name = "nkuplay-mpv"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "libloading",
  "nkuplay-danmaku",
@@ -648,7 +648,7 @@ dependencies = [
 
 [[package]]
 name = "nkuplay-net"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ureq",
  "windows-sys 0.60.2",
@@ -656,7 +656,7 @@ dependencies = [
 
 [[package]]
 name = "nkuplay-protocol"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",

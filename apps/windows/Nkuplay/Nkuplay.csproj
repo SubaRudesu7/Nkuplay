@@ -9,7 +9,7 @@
     <RootNamespace>Nkuplay</RootNamespace>
     <AssemblyName>Nkuplay</AssemblyName>
     <!-- 版本号，和 Cargo.toml 的 workspace.package.version 一起改；发版的标签是 v 加这个。 -->
-    <Version>0.1.0</Version>
+    <Version>0.1.1</Version>
     <Platforms>x64</Platforms>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <UseWinUI>true</UseWinUI>

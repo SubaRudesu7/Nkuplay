@@ -93,6 +93,95 @@ fn clean(text: &str) -> String {
     SEASON_TAIL.replace(&collapsed, "").trim().to_string()
 }
 
+/// 同一集的一个版本（一个文件）在“选择版本”里怎么写。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Version {
+    /// 字幕组：文件名开头方括号里的；没有时是去掉扩展名的文件名。
+    pub group: String,
+    /// 认出的语言（简体、繁体、简繁）、分辨率、编码和格式，按这个顺序。
+    pub tags: Vec<String>,
+}
+
+/// 分辨率（`1080p`、`1920x1080`、`4K`）和视频编码；前后不能连着字母或数字。
+static RESOLUTION: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b(?:(\d{3,4})p|\d{3,4}x(\d{3,4})|(4K))\b").expect("a valid pattern")
+});
+static HEVC: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\b(?:HEVC|[xh]\.?265)\b").expect("a valid pattern"));
+static AVC: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\b(?:AVC|[xh]\.?264)\b").expect("a valid pattern"));
+static AV1: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\bAV1\b").expect("a valid pattern"));
+
+/// 从文件名（带扩展名）里认出字幕组和标签，例如
+/// `[Skymoon] 學生會也有洞！ [01][CHS].mp4` 是 Skymoon、简体 · MP4。
+pub fn version(name: &str) -> Version {
+    let (stem, extension) = match name.rsplit_once('.') {
+        Some((stem, extension)) if extension.len() <= 5 && !extension.contains(' ') => {
+            (stem, extension)
+        }
+        _ => (name, ""),
+    };
+    let lead = stem.trim_start();
+    let (group, rest) = lead
+        .strip_prefix(['[', '【'])
+        .and_then(|tail| tail.split_once([']', '】']))
+        .map(|(group, rest)| (group.trim(), rest))
+        .filter(|(group, _)| !group.is_empty())
+        .map_or((stem.trim(), stem), |(group, rest)| (group, rest));
+    let mut tags = Vec::new();
+    if let Some(language) = language(rest) {
+        tags.push(language.to_string());
+    }
+    if let Some(found) = RESOLUTION.captures(rest) {
+        tags.push(match (found.get(1), found.get(2)) {
+            (Some(height), _) | (None, Some(height)) => format!("{}p", height.as_str()),
+            _ => "2160p".to_string(),
+        });
+    }
+    if HEVC.is_match(rest) {
+        tags.push("HEVC".into());
+    } else if AVC.is_match(rest) {
+        tags.push("AVC".into());
+    } else if AV1.is_match(rest) {
+        tags.push("AV1".into());
+    }
+    if !extension.is_empty() {
+        tags.push(extension.to_uppercase());
+    }
+    Version {
+        group: group.to_string(),
+        tags,
+    }
+}
+
+/// 字幕的语言：英文标签（`CHS`、`CHT`、`SC_TC`、`BIG5`）和方括号里的中文（`简体内嵌`、`简繁`）。
+fn language(text: &str) -> Option<&'static str> {
+    let mut simplified = false;
+    let mut traditional = false;
+    for word in text.split(|c: char| !c.is_ascii_alphanumeric()) {
+        // 两个字母的只认大写，免得把普通单词认成标签。
+        match word.to_ascii_uppercase().as_str() {
+            "CHS" | "JPSC" => simplified = true,
+            "CHT" | "BIG5" | "JPTC" => traditional = true,
+            "SC" | "GB" if word.chars().all(|c| c.is_ascii_uppercase()) => simplified = true,
+            "TC" if word == "TC" => traditional = true,
+            _ => {}
+        }
+    }
+    for tag in TAG.find_iter(text) {
+        let tag = tag.as_str();
+        simplified |= tag.contains(['简', '簡']);
+        traditional |= tag.contains('繁');
+    }
+    match (simplified, traditional) {
+        (true, true) => Some("简繁"),
+        (true, false) => Some("简体"),
+        (false, true) => Some("繁体"),
+        (false, false) => None,
+    }
+}
+
 /// 归类用的键：作品名去掉标点和空白、转成小写。写法略有不同的同一部番归到一起。
 pub fn key(title: &str) -> String {
     title
@@ -114,6 +203,51 @@ mod tests {
                 episode
             },
             "{stem}"
+        );
+    }
+
+    #[test]
+    fn a_version_is_told_by_its_group_and_tags() {
+        let check = |name: &str, group: &str, tags: &[&str]| {
+            assert_eq!(
+                version(name),
+                Version {
+                    group: group.into(),
+                    tags: tags.iter().map(|tag| tag.to_string()).collect(),
+                },
+                "{name}"
+            );
+        };
+        check(
+            "[Skymoon] 學生會也有洞！ [01][CHS].mp4",
+            "Skymoon",
+            &["简体", "MP4"],
+        );
+        check(
+            "[Studio GreenTea&LoliHouse] Seitokai ni mo Ana wa Aru - 01 [WebRip 1080p HEVC-10bit AAC ASSx2].mkv",
+            "Studio GreenTea&LoliHouse",
+            &["1080p", "HEVC", "MKV"],
+        );
+        check(
+            "[ANi] 再見菈菈 - 11 [1080P][Baha][WEB-DL][AAC AVC][CHT].mp4",
+            "ANi",
+            &["繁体", "1080p", "AVC", "MP4"],
+        );
+        check(
+            "[Nix-Raws] Sayonara Lara S01E06 [CR WEB-DL 1080p AVC AAC][SC_TC].mkv",
+            "Nix-Raws",
+            &["简繁", "1080p", "AVC", "MKV"],
+        );
+        check(
+            "[Prejudice-Studio] BanG Dream！ - 05 [Bilibili WEB-DL 1080P AVC 8Bit AAC MP4][简体内嵌].mp4",
+            "Prejudice-Studio",
+            &["简体", "1080p", "AVC", "MP4"],
+        );
+        // 没有字幕组：写文件名。
+        check(
+            "Sayonara.Lara.E06.x265.mkv",
+            "Sayonara.Lara.E06.x265",
+            &["HEVC", "MKV"],
         );
     }
 

@@ -27,10 +27,10 @@ use nkuplay_mpv::{DanmakuComment, DanmakuMode};
 use nkuplay_protocol::{
     AfterEnd, Amount, Appearance, Aspect, Backdrop, BarStay, CommandError, DanmakuFont,
     DanmakuStatus, DayChip, DetailComment, DetailEpisode, DetailFact, DetailGroup, DetailScoreRow,
-    DetailScoreSite, DetailTag, Effect, Fill, Folder, HoldRate, HomeMark, HomeShow, KeyAction,
-    LibraryFilter, LibrarySort, Link, MediaSource, Page, PlayPhase, Playback, Recent, Schedule,
-    ScheduleRow, Section, SeekStep, Series, ShinAnime, ShinStatus, SkipMode, State, Toggle,
-    Upscale, Weekday,
+    DetailScoreSite, DetailTag, DetailVersion, DetailVersions, Effect, Fill, Folder, HoldRate,
+    HomeMark, HomeShow, KeyAction, LibraryFilter, LibrarySort, Link, MediaSource, Page, PlayPhase,
+    Playback, Recent, Schedule, ScheduleRow, Section, SeekStep, Series, ShinAnime, ShinStatus,
+    SkipMode, State, Toggle, Upscale, Weekday,
 };
 use shin::Season;
 use std::collections::{HashMap, HashSet};
@@ -262,6 +262,8 @@ pub struct NkuplayEngine {
     scanning: HashSet<String>,
     /// 海报墙，和 `state.series` 一一对应。
     shelf: Vec<library::ShelfItem>,
+    /// 隐藏了的番，和 `state.hidden_series` 一一对应。
+    hidden_shelf: Vec<library::ShelfItem>,
     /// 番剧详情和短评的来源，剧照的来源。
     details_source: Arc<details::Source>,
     stills: Arc<tmdb::Stills>,
@@ -585,6 +587,8 @@ impl NkuplayEngine {
                 count_unwatched: 0,
                 count_finished: 0,
                 library_scanning: false,
+                hidden_series: Vec::new(),
+                hidden_count: 0,
                 detail_open: false,
                 detail_title: String::new(),
                 detail_native_title: String::new(),
@@ -608,6 +612,7 @@ impl NkuplayEngine {
                 detail_summary: String::new(),
                 detail_group: DetailGroup::Main,
                 detail_episodes: Vec::new(),
+                detail_versions: Vec::new(),
                 detail_strip_at: 0,
                 detail_strip_serial: 0,
                 detail_main_count: 0,
@@ -726,6 +731,7 @@ impl NkuplayEngine {
             store,
             scanning: HashSet::new(),
             shelf: Vec::new(),
+            hidden_shelf: Vec::new(),
             details_source: Arc::new(sources.details),
             stills: Arc::new(sources.stills),
             detail: None,
@@ -1102,31 +1108,38 @@ impl NkuplayEngine {
         self.state.recent_count = self.state.recents.len() as i64;
         self.state.folder_count = self.state.folders.len() as i64;
 
-        // 隐藏了的番不上海报墙。
-        let hidden = self.library.hidden.clone();
-        self.shelf = self.library.shelf();
-        self.shelf.retain(|item| !hidden.contains(&item.key));
-        self.state.series = self
-            .shelf
-            .iter()
-            .enumerate()
-            .map(|(index, item)| {
-                let (poster, has_poster) = poster(item.poster.as_deref());
-                let watch = library_page::watch_of(item, &self.library.progress);
-                Series {
-                    id: index as i64 + 1,
-                    title: item.title.clone(),
-                    poster,
-                    has_poster,
-                    episodes: item.episodes.len() as i64,
-                    watched_up_to: watch.up_to,
-                    finished: watch.finished,
-                    bar: watch.bar,
-                    resume_number: watch.resume_number,
-                }
-            })
-            .collect();
+        // 隐藏了的番不上海报墙，另外列出来供恢复。
+        (self.hidden_shelf, self.shelf) = self
+            .library
+            .shelf()
+            .into_iter()
+            .partition(|item| self.library.hidden.contains(&item.key));
+        let progress = &self.library.progress;
+        let cards = |items: &[library::ShelfItem]| -> Vec<Series> {
+            items
+                .iter()
+                .enumerate()
+                .map(|(index, item)| {
+                    let (poster, has_poster) = poster(item.poster.as_deref());
+                    let watch = library_page::watch_of(item, progress);
+                    Series {
+                        id: index as i64 + 1,
+                        title: item.title.clone(),
+                        poster,
+                        has_poster,
+                        episodes: item.episodes.len() as i64,
+                        watched_up_to: watch.up_to,
+                        finished: watch.finished,
+                        bar: watch.bar,
+                        resume_number: watch.resume_number,
+                    }
+                })
+                .collect()
+        };
+        self.state.series = cards(&self.shelf);
+        self.state.hidden_series = cards(&self.hidden_shelf);
         self.state.series_count = self.state.series.len() as i64;
+        self.state.hidden_count = self.state.hidden_series.len() as i64;
         self.publish_library_page();
         // 首页大卡轮的是媒体库的番，要在海报墙算好以后。
         self.publish_hero();
@@ -1213,13 +1226,47 @@ impl NkuplayEngine {
             .then_some(self.state.source.url.as_str())
     }
 
+    /// 详情页这部番在海报墙上的那一项；没打开详情页、或这部番本地没有时为空。
+    fn detail_item(&self) -> Option<&library::ShelfItem> {
+        let detail = self.detail.as_ref()?;
+        self.shelf.iter().find(|item| item.key == detail.key)
+    }
+
+    /// 详情页这部番有几个版本的那些集。
+    fn detail_versions(&self) -> Vec<DetailVersions> {
+        let Some(item) = self.detail_item() else {
+            return Vec::new();
+        };
+        let mut next = 0;
+        item.versions
+            .iter()
+            .enumerate()
+            .map(|(at, versions)| DetailVersions {
+                id: at as i64 + 1,
+                number: versions[0].episode.map_or(0, i64::from),
+                options: versions
+                    .iter()
+                    .map(|file| {
+                        next += 1;
+                        let (group, note) = details::version_text(file);
+                        DetailVersion {
+                            id: next,
+                            source: MediaSource::new(file.url.clone()),
+                            group,
+                            note,
+                            chosen: item.episodes.iter().any(|kept| kept.url == file.url),
+                        }
+                    })
+                    .collect(),
+            })
+            .collect()
+    }
+
     /// 详情页这部番的剧集列表和统计；没打开详情页时为空。
     fn detail_rows(&self) -> Option<(Vec<details::Row>, details::Summary)> {
         let detail = self.detail.as_ref()?;
         let local = self
-            .shelf
-            .iter()
-            .find(|item| item.key == detail.key)
+            .detail_item()
             .map_or(&[][..], |item| &item.episodes[..]);
         let info = detail.info.as_ref().and_then(|info| info.details.as_ref());
         let rows = details::rows(info, local, &self.library.progress);
@@ -1344,6 +1391,7 @@ impl NkuplayEngine {
             self.close_detail_state();
             return;
         };
+        self.state.detail_versions = self.detail_versions();
         let choice = self.backdrop_choice();
         let still = self.shown_still();
         let Some(detail) = self.detail.as_ref() else {
@@ -1521,6 +1569,7 @@ impl NkuplayEngine {
         state.detail_tags.clear();
         state.detail_summary.clear();
         state.detail_episodes.clear();
+        state.detail_versions.clear();
         state.detail_can_resume = false;
         state.detail_resume = no_source();
         state.detail_comments.clear();
@@ -2478,6 +2527,10 @@ impl nkuplay_protocol::Commands for NkuplayEngine {
         self.hide_series_at(id)
     }
 
+    fn restore_series(&mut self, id: i64) -> Result<(), CommandError> {
+        self.restore_series_at(id)
+    }
+
     fn reidentify_series(&mut self, id: i64) -> Result<(), CommandError> {
         self.reidentify_series_at(id)?;
         <Self as nkuplay_protocol::Commands>::refresh_library(self)
@@ -3043,6 +3096,73 @@ mod tests {
         engine.wake();
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
         assert_eq!(engine.state.series_count, 1);
+    }
+
+    #[test]
+    fn a_hidden_show_is_listed_and_can_be_restored() {
+        let anime = shows("shelf-hidden");
+        let mut engine = engine(None, at_once);
+        engine.add_folder(MediaSource::file(&anime.0)).unwrap();
+        engine.wake();
+        assert_eq!(engine.state.hidden_count, 0);
+        engine.hide_series(1).unwrap();
+        let titles =
+            |list: &[Series]| -> Vec<String> { list.iter().map(|s| s.title.clone()).collect() };
+        assert_eq!(titles(&engine.state.series), ["再見菈菈"]);
+        assert_eq!(titles(&engine.state.hidden_series), ["Yani Neko"]);
+        assert_eq!(engine.state.hidden_series[0].episodes, 1);
+        assert_eq!(engine.state.hidden_count, 1);
+        assert!(engine.restore_series(2).is_err());
+        engine.restore_series(1).unwrap();
+        assert_eq!(titles(&engine.state.series), ["Yani Neko", "再見菈菈"]);
+        assert!(engine.state.hidden_series.is_empty());
+        assert!(engine.library.hidden.is_empty());
+    }
+
+    #[test]
+    fn an_episode_with_two_versions_shows_them_on_the_details_page() {
+        let anime = shows("shelf-versions");
+        // 第 11 话还有一个别的字幕组的版本。
+        let other = "[Skymoon] 再見菈菈 [11][CHS].mkv";
+        std::fs::write(anime.0.join(other), vec![0u8; 3 * 1024 * 1024]).unwrap();
+        let mut engine = engine(None, at_once);
+        engine.add_folder(MediaSource::file(&anime.0)).unwrap();
+        engine.wake();
+        // 海报墙上还是两集；没有重复的番详情页没有版本。
+        assert_eq!(engine.state.series[1].episodes, 2);
+        engine.open_series(1).unwrap();
+        assert!(engine.state.detail_versions.is_empty());
+        engine.open_series(2).unwrap();
+        assert_eq!(engine.state.detail_episodes.len(), 2);
+        let versions = &engine.state.detail_versions;
+        assert_eq!(versions.len(), 1);
+        assert_eq!(versions[0].number, 11);
+        let options: Vec<(i64, &str, &str, bool)> = versions[0]
+            .options
+            .iter()
+            .map(|o| (o.id, o.group.as_str(), o.note.as_str(), o.chosen))
+            .collect();
+        assert_eq!(
+            options,
+            [
+                (1, "ANi", "1080p · MP4 · 1 MB", true),
+                (2, "Skymoon", "简体 · MKV · 3 MB", false),
+            ]
+        );
+        assert_eq!(
+            versions[0].options[0].source,
+            engine.state.detail_episodes[1].source
+        );
+
+        // 放另一个版本：这一集以后就用它，下次启动还记得；上一话照常能用。
+        let other = versions[0].options[1].source.clone();
+        engine.open_file(other.clone()).unwrap();
+        assert!(engine.state.has_previous);
+        assert!(!engine.state.has_next);
+        assert!(engine.library.chosen.contains(&other.url));
+        engine.close().unwrap();
+        assert!(engine.state.detail_versions[0].options[1].chosen);
+        assert_eq!(engine.state.detail_episodes[1].source, other);
     }
 
     #[test]

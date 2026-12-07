@@ -31,6 +31,8 @@
                     <SolidColorBrush x:Key="LibSortTrack" Color="#0D000000" />
                     <SolidColorBrush x:Key="LibSortOn" Color="#FFFFFFFF" />
                     <SolidColorBrush x:Key="LibDanger" Color="#FFC42B1C" />
+                    <!-- 蓝字的文字按钮（已隐藏里的“恢复”）。 -->
+                    <SolidColorBrush x:Key="LibLink" Color="#FF005FB8" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Default">
                     <SolidColorBrush x:Key="LibText" Color="#FFFFFFFF" />
@@ -49,6 +51,7 @@
                     <SolidColorBrush x:Key="LibSortTrack" Color="#14FFFFFF" />
                     <SolidColorBrush x:Key="LibSortOn" Color="#FF5A5A5E" />
                     <SolidColorBrush x:Key="LibDanger" Color="#FFFF99A4" />
+                    <SolidColorBrush x:Key="LibLink" Color="#FF60CDFF" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
 
@@ -159,12 +162,30 @@
     <Grid>
         <ScrollViewer x:Name="Scroller" Margin="0,48,0,0">
             <StackPanel Padding="72,14,72,48">
-                <!-- 顶上一条：正中按观看状态筛选；右边刷新、“⋯”（打开文件、文件夹、排序）、添加文件夹。 -->
+                <!-- 顶上一条：正中按观看状态筛选；右边已隐藏（只在有隐藏的番时出现）、刷新、“⋯”（打开文件、文件夹、排序）、添加文件夹。 -->
                 <Grid Height="40">
                     <host:GlassBox x:Name="FilterTrack" HorizontalAlignment="Center" VerticalAlignment="Center" Radius="20" Inner="3">
                         <Grid x:Name="Filters" />
                     </host:GlassBox>
                     <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <!-- 已隐藏（定稿 lib2-a-hidden.png）：从钮下面往下弹、和钮右对齐，每行小海报、番名、集数、右边“恢复”；
+                             列表最多露出 5 行半，多的在菜单里滚动（lib2-a-hidden-long.png）。 -->
+                        <host:GlassBox x:Name="HiddenBox" Radius="17" Visibility="Collapsed">
+                        <Button Width="34" Height="34" Padding="0" CornerRadius="17" Background="Transparent" BorderThickness="0"
+                                ToolTipService.ToolTip="已隐藏" AutomationProperties.Name="已隐藏">
+                            <FontIcon Glyph="&#xED1A;" FontSize="14" />
+                            <Button.Flyout>
+                                <Flyout x:Name="HiddenFlyout" Placement="BottomEdgeAlignedRight" FlyoutPresenterStyle="{StaticResource LibFlyout}">
+                                    <StackPanel Width="266">
+                                        <TextBlock Text="已隐藏" Padding="10,8,10,4" FontSize="12" Foreground="{ThemeResource LibFlyHead}" />
+                                        <ScrollViewer MaxHeight="253" VerticalScrollBarVisibility="Auto">
+                                            <StackPanel x:Name="HiddenRows" />
+                                        </ScrollViewer>
+                                    </StackPanel>
+                                </Flyout>
+                            </Button.Flyout>
+                        </Button>
+                        </host:GlassBox>
                         <host:GlassBox Radius="17">
                         <Button x:Name="Refresh" Width="34" Height="34" Padding="0" CornerRadius="17" Click="OnRefresh"
                                 Background="Transparent" BorderThickness="0" ToolTipService.ToolTip="刷新">

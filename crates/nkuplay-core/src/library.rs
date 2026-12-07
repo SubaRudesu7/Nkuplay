@@ -122,8 +122,10 @@ pub struct ShelfItem {
     pub key: String,
     pub title: String,
     pub poster: Option<String>,
-    /// 按集数排好，同一个文件只出现一次。
+    /// 按集数排好，同一个文件只出现一次；同一集有几个文件（几个字幕组的版本）时只留选用的那个。
     pub episodes: Vec<EpisodeFile>,
+    /// 有几个版本的那些集：每集的全部文件（按文件名排），按集数排好。
+    pub versions: Vec<Vec<EpisodeFile>>,
 }
 
 /// 一个视频看到了哪里。
@@ -177,6 +179,9 @@ pub struct Library {
     /// 从首页（继续播放）拿掉的番（继续播放的合并键）；再播放这部番时去掉。
     #[serde(default)]
     pub home_hidden: Vec<String>,
+    /// 同一集有几个版本时选用的文件；没选过的集用排在最前的那个。
+    #[serde(default)]
+    pub chosen: Vec<String>,
 }
 
 impl Library {
@@ -359,6 +364,7 @@ impl Library {
                     title,
                     poster,
                     episodes: Vec::new(),
+                    versions: Vec::new(),
                 });
                 items.len() - 1
             });
@@ -369,9 +375,18 @@ impl Library {
             item.episodes
                 .retain(|episode| seen.insert(episode.url.clone()));
             sort_episodes(&mut item.episodes);
+            (item.episodes, item.versions) =
+                pick_versions(std::mem::take(&mut item.episodes), &self.chosen);
         }
         items.sort_by(|a, b| a.title.cmp(&b.title).then_with(|| a.key.cmp(&b.key)));
         items
+    }
+
+    /// 选用 `url` 这个版本：同一集的其他版本 `versions` 不再选用。
+    pub fn choose_version(&mut self, url: &str, versions: &[EpisodeFile]) {
+        self.chosen
+            .retain(|chosen| !versions.iter().any(|version| version.url == *chosen));
+        self.chosen.push(url.to_string());
     }
 
     /// 文件夹 `url` 里认得出作品的番，按归类键，供重新扫描时沿用，不必再问弹弹play。
@@ -383,6 +398,36 @@ impl Library {
             .filter_map(|series| Some((series.key.clone(), series.identity.clone()?)))
             .collect()
     }
+}
+
+/// 同一集有几个文件时只留一个：选用过的，没选过就是排在最前的。返回留下的剧集，
+/// 和有几个版本的那些集的全部文件。认不出集数的文件都留着。`episodes` 已按集数排好。
+fn pick_versions(
+    episodes: Vec<EpisodeFile>,
+    chosen: &[String],
+) -> (Vec<EpisodeFile>, Vec<Vec<EpisodeFile>>) {
+    let mut kept = Vec::new();
+    let mut versions = Vec::new();
+    let mut rest = episodes.into_iter().peekable();
+    while let Some(first) = rest.next() {
+        let Some(number) = first.episode else {
+            kept.push(first);
+            continue;
+        };
+        let mut same = vec![first];
+        while let Some(next) = rest.next_if(|next| next.episode == Some(number)) {
+            same.push(next);
+        }
+        let pick = same
+            .iter()
+            .position(|file| chosen.contains(&file.url))
+            .unwrap_or(0);
+        kept.push(same[pick].clone());
+        if same.len() > 1 {
+            versions.push(same);
+        }
+    }
+    (kept, versions)
 }
 
 /// 先按集数（认不出的排在最后），同集数再按文件名。
@@ -747,6 +792,60 @@ mod tests {
         let episodes: Vec<Option<u32>> = merged.episodes.iter().map(|e| e.episode).collect();
         assert_eq!(episodes, [Some(6), Some(11)]);
         assert_eq!(library.identities("file:///D:/A").len(), 1);
+    }
+
+    #[test]
+    fn an_episode_with_several_versions_keeps_the_chosen_one_on_the_shelf() {
+        let known = HashMap::from([(
+            naming::key("學生會也有洞！"),
+            Identity {
+                anime_id: 19308,
+                title: "学生会也有洞！".into(),
+                poster: None,
+            },
+        )]);
+        let mut library = Library::default();
+        library.add_folder("file:///D:/A", "A");
+        library.folders[0].series = group(
+            &[
+                file("[Skymoon] 學生會也有洞！ [01][CHS].mp4", "x"),
+                file("[ANi] 學生會也有洞！ - 08 [1080P].mp4", "x"),
+            ],
+            &known,
+        );
+        let mut loli = group(
+            &[file(
+                "[Studio GreenTea&LoliHouse] Seitokai ni mo Ana wa Aru - 01 [WebRip 1080p HEVC-10bit AAC ASSx2].mkv",
+                "y",
+            )],
+            &HashMap::new(),
+        );
+        loli[0].identity = known.values().next().cloned();
+        library.folders[0].series.extend(loli);
+
+        let names = |item: &ShelfItem| -> Vec<String> {
+            item.episodes.iter().map(|e| e.name.clone()).collect()
+        };
+        let shelf = library.shelf();
+        assert_eq!(shelf.len(), 1);
+        // 没选过：用排在最前的（按文件名）。
+        assert_eq!(
+            names(&shelf[0]),
+            [
+                "[Skymoon] 學生會也有洞！ [01][CHS].mp4",
+                "[ANi] 學生會也有洞！ - 08 [1080P].mp4"
+            ]
+        );
+        assert_eq!(shelf[0].versions.len(), 1);
+        assert_eq!(shelf[0].versions[0].len(), 2);
+
+        // 选了另一个版本，再选回来，只记最后一次。
+        let versions = shelf[0].versions[0].clone();
+        library.choose_version(&versions[1].url, &versions);
+        assert!(names(&library.shelf()[0])[0].starts_with("[Studio GreenTea&LoliHouse]"));
+        library.choose_version(&versions[0].url, &versions);
+        assert_eq!(library.chosen, [versions[0].url.clone()]);
+        assert!(names(&library.shelf()[0])[0].starts_with("[Skymoon]"));
     }
 
     #[test]

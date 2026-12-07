@@ -594,6 +594,19 @@ impl NkuplayEngine {
     /// 打开一个视频时：记下它所在的那部番，重置播放页。
     pub(crate) fn begin_play(&mut self, url: &str) {
         self.play = Play::default();
+        // 放的是有几个版本的一集里的一个：以后这一集就用它（详情页、继续、上一话下一话）。
+        let versions = self
+            .shelf
+            .iter()
+            .flat_map(|item| &item.versions)
+            .find(|versions| versions.iter().any(|file| file.url == url))
+            .cloned();
+        if let Some(versions) = versions
+            && !self.library.chosen.iter().any(|chosen| chosen == url)
+        {
+            self.library.choose_version(url, &versions);
+            self.save_library();
+        }
         self.play.episodes = self
             .shelf
             .iter()

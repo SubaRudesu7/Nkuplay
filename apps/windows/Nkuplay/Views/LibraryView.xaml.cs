@@ -44,6 +44,7 @@ public sealed partial class LibraryView : UserControl
     private Series[] shownSeries = [];
     private bool shownSkeleton;
     private Folder[] shownFolders = [];
+    private Series[] shownHidden = [];
     /// <summary>海报墙一格的宽（按窗口宽度算）。</summary>
     private double cardWidth = 190;
     /// <summary>右键菜单开着的那张海报外面的框。</summary>
@@ -71,6 +72,7 @@ public sealed partial class LibraryView : UserControl
             Filters.Children.Clear();
             Sorts.Children.Clear();
             shownFolders = [];
+            shownHidden = [];
             // 海报的投影深浅也跟着主题，整墙重建。
             shownSeries = [];
             if (state is not null)
@@ -93,6 +95,7 @@ public sealed partial class LibraryView : UserControl
         UpdateSorts(state);
         Refresh.IsEnabled = !state.LibraryScanning;
         UpdateFolders(state);
+        UpdateHidden(state);
 
         // 还没有番时说明为什么；第一次扫描时显示骨架图。
         var skeleton = state.SeriesCount == 0 && state.LibraryScanning;
@@ -302,6 +305,69 @@ public sealed partial class LibraryView : UserControl
             row.Children.Add(text);
             row.Children.Add(remove);
             Folders.Children.Add(row);
+        }
+    }
+
+    // ——已隐藏——
+
+    /// <summary>
+    /// 刷新左边的“已隐藏”钮只在有隐藏的番时出现；菜单里每行 46 高：小海报（24×34）、番名和集数、右边蓝字“恢复”。
+    /// 最后一部也恢复了就收起菜单。
+    /// </summary>
+    private void UpdateHidden(State state)
+    {
+        HiddenBox.Visibility = state.HiddenCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (state.HiddenCount == 0)
+        {
+            HiddenFlyout.Hide();
+        }
+        if (state.HiddenSeries.SequenceEqual(shownHidden))
+        {
+            return;
+        }
+        shownHidden = state.HiddenSeries;
+        HiddenRows.Children.Clear();
+        foreach (var show in state.HiddenSeries)
+        {
+            var row = new Grid { Height = 46, ColumnSpacing = 10, Padding = new Thickness(10, 0, 10, 0) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var picture = HomeView.Picture(show.HasPoster ? show.Poster : null);
+            row.Children.Add(new Border
+            {
+                Width = 24,
+                Height = 34,
+                CornerRadius = new CornerRadius(3),
+                VerticalAlignment = VerticalAlignment.Center,
+                Background = picture is null ? Brush("LibPosterEmpty") : new ImageBrush { ImageSource = picture, Stretch = Stretch.UniformToFill },
+                BorderBrush = Brush("LibPosterRim"),
+                BorderThickness = new Thickness(0.5),
+            });
+            var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            text.Children.Add(new TextBlock { Text = show.Title, FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis });
+            text.Children.Add(new TextBlock { Text = $"{show.Episodes} 集", FontSize = 12, Foreground = Brush("LibFlyNote") });
+            Grid.SetColumn(text, 1);
+            row.Children.Add(text);
+            var accent = Brush("LibLink");
+            var restore = new Button
+            {
+                Content = new TextBlock { Text = "恢复", FontSize = 13 },
+                Padding = new Thickness(6, 4, 6, 4),
+                CornerRadius = new CornerRadius(5),
+                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                BorderThickness = new Thickness(0),
+                Foreground = accent,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            restore.Resources["ButtonForegroundPointerOver"] = accent;
+            restore.Resources["ButtonForegroundPressed"] = accent;
+            AutomationProperties.SetName(restore, $"恢复 {show.Title}");
+            var id = show.Id;
+            restore.Click += (_, _) => engine?.Send(new Command.RestoreSeries(id));
+            Grid.SetColumn(restore, 2);
+            row.Children.Add(restore);
+            HiddenRows.Children.Add(row);
         }
     }
 

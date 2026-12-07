@@ -1,6 +1,6 @@
 ﻿# 打发版用的两个包，放进 target\package：
 #   Nkuplay-<版本>-win-x64.zip     解压就能用（.NET 运行时、Windows App SDK、libmpv 都在里面）
-#   Nkuplay-<版本>-setup.exe       Inno Setup 7 打的中文安装包（installer\Nkuplay.iss）
+#   Nkuplay-<版本>-win-x64-setup.exe  Inno Setup 7 打的中文安装包（installer\Nkuplay.iss）
 #
 #   powershell -File scripts\package.ps1             # 两个都打
 #   powershell -File scripts\package.ps1 -SkipSetup  # 只打压缩包
@@ -62,4 +62,4 @@ if (-not $Iscc) {
 if (-not $Iscc) { throw "没有 Inno Setup 7 的 ISCC.exe：装上 Inno Setup 7，或用 -Iscc 指定" }
 
 Invoke-Checked $Iscc /Q "/DAppVersion=$version" "/DSourceDir=$root\$app" "/O$root\$out" installer\Nkuplay.iss
-Write-Output "安装包 -> $out\Nkuplay-$version-setup.exe"
+Write-Output "安装包 -> $out\Nkuplay-$version-win-x64-setup.exe"

@@ -33,7 +33,8 @@ WizardStyle=modern dynamic
 CloseApplications=yes
 UninstallDisplayIcon={app}\Nkuplay.exe
 UninstallDisplayName=Nkuplay
-OutputBaseFilename=Nkuplay-{#AppVersion}-setup
+; 文件名带平台，和压缩包一致；以后有别的平台也照这个写。
+OutputBaseFilename=Nkuplay-{#AppVersion}-win-x64-setup
 Compression=lzma2/max
 SolidCompression=yes
 

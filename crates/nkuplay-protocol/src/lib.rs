@@ -961,6 +961,9 @@ pub struct State {
     pub count_finished: i64,
     /// 还有文件夹在扫描或识别。
     pub library_scanning: bool,
+    /// 从媒体库隐藏了的番，按作品名排好；编号只在这个列表里用（`RestoreSeries`）。
+    pub hidden_series: Vec<Series>,
+    pub hidden_count: i64,
 
     /// 番剧详情页打开着：窗口不显示导航，只显示这一页。
     pub detail_open: bool,
@@ -1417,6 +1420,9 @@ commands! {
 
     /// 从媒体库隐藏这部番（文件不动）。
     HideSeries => fn hide_series(id: i64);
+
+    /// 把隐藏了的番（`hidden_series` 里的编号）放回海报墙。
+    RestoreSeries => fn restore_series(id: i64);
 
     /// 忘掉这部番是哪部作品，重新问弹弹play。
     ReidentifySeries => fn reidentify_series(id: i64);

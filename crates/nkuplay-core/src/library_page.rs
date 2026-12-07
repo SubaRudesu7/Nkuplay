@@ -218,6 +218,20 @@ impl NkuplayEngine {
         Ok(())
     }
 
+    /// 把隐藏了的番（`hidden_series` 里的编号）放回海报墙。
+    pub(crate) fn restore_series_at(&mut self, id: i64) -> Result<(), CommandError> {
+        let key = usize::try_from(id - 1)
+            .ok()
+            .and_then(|at| self.hidden_shelf.get(at))
+            .map(|item| item.key.clone())
+            .ok_or_else(|| {
+                CommandError::new("unknown_series", format!("there is no hidden series {id}"))
+            })?;
+        self.library.hidden.retain(|hidden| *hidden != key);
+        self.save_library();
+        Ok(())
+    }
+
     /// 忘掉这部番认出的作品；接着重新扫描时会再问弹弹play。
     pub(crate) fn reidentify_series_at(&mut self, id: i64) -> Result<(), CommandError> {
         let key = self.item_or_error(id)?.key.clone();

@@ -262,6 +262,8 @@ pub struct NkuplayEngine {
     scanning: HashSet<String>,
     /// 海报墙，和 `state.series` 一一对应。
     shelf: Vec<library::ShelfItem>,
+    /// 隐藏了的番，和 `state.hidden_series` 一一对应。
+    hidden_shelf: Vec<library::ShelfItem>,
     /// 番剧详情和短评的来源，剧照的来源。
     details_source: Arc<details::Source>,
     stills: Arc<tmdb::Stills>,
@@ -585,6 +587,8 @@ impl NkuplayEngine {
                 count_unwatched: 0,
                 count_finished: 0,
                 library_scanning: false,
+                hidden_series: Vec::new(),
+                hidden_count: 0,
                 detail_open: false,
                 detail_title: String::new(),
                 detail_native_title: String::new(),
@@ -726,6 +730,7 @@ impl NkuplayEngine {
             store,
             scanning: HashSet::new(),
             shelf: Vec::new(),
+            hidden_shelf: Vec::new(),
             details_source: Arc::new(sources.details),
             stills: Arc::new(sources.stills),
             detail: None,
@@ -1102,31 +1107,38 @@ impl NkuplayEngine {
         self.state.recent_count = self.state.recents.len() as i64;
         self.state.folder_count = self.state.folders.len() as i64;
 
-        // 隐藏了的番不上海报墙。
-        let hidden = self.library.hidden.clone();
-        self.shelf = self.library.shelf();
-        self.shelf.retain(|item| !hidden.contains(&item.key));
-        self.state.series = self
-            .shelf
-            .iter()
-            .enumerate()
-            .map(|(index, item)| {
-                let (poster, has_poster) = poster(item.poster.as_deref());
-                let watch = library_page::watch_of(item, &self.library.progress);
-                Series {
-                    id: index as i64 + 1,
-                    title: item.title.clone(),
-                    poster,
-                    has_poster,
-                    episodes: item.episodes.len() as i64,
-                    watched_up_to: watch.up_to,
-                    finished: watch.finished,
-                    bar: watch.bar,
-                    resume_number: watch.resume_number,
-                }
-            })
-            .collect();
+        // 隐藏了的番不上海报墙，另外列出来供恢复。
+        (self.hidden_shelf, self.shelf) = self
+            .library
+            .shelf()
+            .into_iter()
+            .partition(|item| self.library.hidden.contains(&item.key));
+        let progress = &self.library.progress;
+        let cards = |items: &[library::ShelfItem]| -> Vec<Series> {
+            items
+                .iter()
+                .enumerate()
+                .map(|(index, item)| {
+                    let (poster, has_poster) = poster(item.poster.as_deref());
+                    let watch = library_page::watch_of(item, progress);
+                    Series {
+                        id: index as i64 + 1,
+                        title: item.title.clone(),
+                        poster,
+                        has_poster,
+                        episodes: item.episodes.len() as i64,
+                        watched_up_to: watch.up_to,
+                        finished: watch.finished,
+                        bar: watch.bar,
+                        resume_number: watch.resume_number,
+                    }
+                })
+                .collect()
+        };
+        self.state.series = cards(&self.shelf);
+        self.state.hidden_series = cards(&self.hidden_shelf);
         self.state.series_count = self.state.series.len() as i64;
+        self.state.hidden_count = self.state.hidden_series.len() as i64;
         self.publish_library_page();
         // 首页大卡轮的是媒体库的番，要在海报墙算好以后。
         self.publish_hero();
@@ -2478,6 +2490,10 @@ impl nkuplay_protocol::Commands for NkuplayEngine {
         self.hide_series_at(id)
     }
 
+    fn restore_series(&mut self, id: i64) -> Result<(), CommandError> {
+        self.restore_series_at(id)
+    }
+
     fn reidentify_series(&mut self, id: i64) -> Result<(), CommandError> {
         self.reidentify_series_at(id)?;
         <Self as nkuplay_protocol::Commands>::refresh_library(self)
@@ -3043,6 +3059,27 @@ mod tests {
         engine.wake();
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
         assert_eq!(engine.state.series_count, 1);
+    }
+
+    #[test]
+    fn a_hidden_show_is_listed_and_can_be_restored() {
+        let anime = shows("shelf-hidden");
+        let mut engine = engine(None, at_once);
+        engine.add_folder(MediaSource::file(&anime.0)).unwrap();
+        engine.wake();
+        assert_eq!(engine.state.hidden_count, 0);
+        engine.hide_series(1).unwrap();
+        let titles =
+            |list: &[Series]| -> Vec<String> { list.iter().map(|s| s.title.clone()).collect() };
+        assert_eq!(titles(&engine.state.series), ["再見菈菈"]);
+        assert_eq!(titles(&engine.state.hidden_series), ["Yani Neko"]);
+        assert_eq!(engine.state.hidden_series[0].episodes, 1);
+        assert_eq!(engine.state.hidden_count, 1);
+        assert!(engine.restore_series(2).is_err());
+        engine.restore_series(1).unwrap();
+        assert_eq!(titles(&engine.state.series), ["Yani Neko", "再見菈菈"]);
+        assert!(engine.state.hidden_series.is_empty());
+        assert!(engine.library.hidden.is_empty());
     }
 
     #[test]

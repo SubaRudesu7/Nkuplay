@@ -9,6 +9,7 @@ mod home;
 mod library;
 mod library_page;
 mod naming;
+mod network;
 mod picture;
 mod playback;
 mod player;
@@ -28,9 +29,9 @@ use nkuplay_protocol::{
     AfterEnd, Amount, Appearance, Aspect, Backdrop, BarStay, CommandError, DanmakuFont,
     DanmakuStatus, DayChip, DetailComment, DetailEpisode, DetailFact, DetailGroup, DetailScoreRow,
     DetailScoreSite, DetailTag, DetailVersion, DetailVersions, Effect, Fill, Folder, FontColor,
-    HoldRate, HomeMark, HomeShow, KeyAction, LibraryFilter, LibrarySort, Link, MediaSource, Page,
-    PlayPhase, Playback, Recent, Schedule, ScheduleRow, Section, SeekStep, Series, ShinAnime,
-    ShinStatus, SkipMode, State, Toggle, Upscale, Weekday,
+    HoldRate, HomeMark, HomeShow, KeyAction, LibraryFilter, LibrarySort, Link, MediaSource,
+    NetPlace, Network, Page, PlayPhase, Playback, Recent, Schedule, ScheduleRow, Section, SeekStep,
+    Series, ShinAnime, ShinStatus, SkipMode, State, Toggle, Upscale, Weekday,
 };
 use shin::Season;
 use std::collections::{HashMap, HashSet};
@@ -78,6 +79,8 @@ enum Arrival {
     SignedIn(u64, account::SignedIn),
     /// 和 Bangumi 同步一次的结果，带着发起时账号的代数。
     Synced(u64, Result<account::Synced, account::SyncFailed>),
+    /// 测一遍网络的结果，带着发起时的 `network_generation`。
+    Network(u64, network::Report),
 }
 
 /// 打开着的详情页。
@@ -315,6 +318,10 @@ pub struct NkuplayEngine {
     next_minute: Option<Instant>,
     /// Bangumi 账号和同步。
     account: account::Account,
+    /// 设置 · 网络的诊断怎么测；测试时换成假的。
+    probe: Arc<dyn network::Probe>,
+    /// 第几次测网络；按旧设置测的结果回来时丢掉。
+    network_generation: u64,
 }
 
 /// 上一次跳转之后多久以内，连按方向键接着上一次的目标算。
@@ -406,6 +413,7 @@ impl NkuplayEngine {
             Today::now(),
             on_a_thread,
         );
+        engine.probe = Arc::new(network::Http);
         // Bangumi 的令牌存在系统的凭据管理器里。
         #[cfg(windows)]
         {
@@ -682,6 +690,13 @@ impl NkuplayEngine {
                 blocked: Vec::new(),
                 blocked_count: 0,
                 keys: settings.keys(),
+                proxy_port: 0,
+                network: Network {
+                    place: NetPlace::Unknown,
+                    services: network::services(None),
+                    checking: false,
+                    checked: false,
+                },
                 play_title: String::new(),
                 play_subtitle: String::new(),
                 speed: 1.0,
@@ -760,6 +775,8 @@ impl NkuplayEngine {
             next_record: None,
             next_minute: None,
             account,
+            probe: Arc::new(network::Offline),
+            network_generation: 0,
         };
         engine.publish_account();
         engine.publish_library();
@@ -2196,6 +2213,32 @@ impl nkuplay_protocol::Commands for NkuplayEngine {
         Ok(())
     }
 
+    fn set_proxy_port(&mut self, port: i64) -> Result<(), CommandError> {
+        let port = u16::try_from(port).map_err(|_| {
+            CommandError::new("invalid_port", format!("{port} is not a port (1 to 65535)"))
+        })?;
+        if port == self.settings.proxy_port {
+            return Ok(());
+        }
+        self.edit_settings(|s| s.proxy_port = port);
+        // 诊断写的是按哪个设置测的，换了就重测。
+        if self.state.network.checked || self.state.network.checking {
+            self.check_network()?;
+        }
+        Ok(())
+    }
+
+    fn check_network(&mut self) -> Result<(), CommandError> {
+        self.network_generation += 1;
+        let generation = self.network_generation;
+        let shown = &mut self.state.network;
+        shown.checking = true;
+        shown.services = network::services(None);
+        let probe = Arc::clone(&self.probe);
+        self.in_background(move || Arrival::Network(generation, network::check(probe.as_ref())));
+        Ok(())
+    }
+
     fn set_start_page(&mut self, page: Page) -> Result<(), CommandError> {
         self.edit_settings(|s| s.start_page = settings::page_name(&page).into());
         Ok(())
@@ -2642,6 +2685,15 @@ impl nkuplay_protocol::Engine for NkuplayEngine {
                     }
                     self.save_library();
                 }
+                Arrival::Network(generation, report) => {
+                    if generation == self.network_generation {
+                        let shown = &mut self.state.network;
+                        shown.place = report.place;
+                        shown.services = network::services(Some(&report.ok));
+                        shown.checking = false;
+                        shown.checked = true;
+                    }
+                }
                 Arrival::Airtimes(table) => {
                     self.airtimes = table;
                     self.publish_shin();
@@ -2749,6 +2801,63 @@ mod tests {
             today(),
             run,
         )
+    }
+
+    #[test]
+    fn the_proxy_port_is_saved_and_the_network_is_checked_again() {
+        let mut engine = engine(None, at_once);
+        engine.probe = Arc::new(network::tests::FakeProbe {
+            down: vec!["image.tmdb.org", "bgm.tv"],
+            country: Some("JP"),
+        });
+        // 没测过时改端口不去测。
+        assert_eq!(engine.state.proxy_port, 0);
+        engine.set_proxy_port(7897).unwrap();
+        assert_eq!(
+            (engine.state.proxy_port, engine.settings.proxy_port),
+            (7897, 7897)
+        );
+        assert!(!engine.state.network.checking && !engine.state.network.checked);
+
+        engine.check_network().unwrap();
+        assert!(engine.state.network.checking);
+        engine.wake();
+        let shown = &engine.state.network;
+        assert!(shown.checked && !shown.checking);
+        assert_eq!(shown.place, NetPlace::Abroad);
+        let statuses: Vec<_> = shown.services.iter().map(|row| row.status).collect();
+        use nkuplay_protocol::NetStatus::{Down, Ok as Up};
+        assert_eq!(statuses, [Up, Down, Down, Up]);
+
+        // 测过以后改端口（清空是直连）就按新设置再测；没测完前各行写“检测中”。
+        engine.probe = Arc::new(network::tests::FakeProbe {
+            down: vec![],
+            country: Some("CN"),
+        });
+        engine.set_proxy_port(0).unwrap();
+        assert_eq!(engine.state.proxy_port, 0);
+        engine.wake();
+        assert_eq!(engine.state.network.place, NetPlace::Domestic);
+        assert!(
+            engine
+                .state
+                .network
+                .services
+                .iter()
+                .all(|row| row.status == Up)
+        );
+        assert!(engine.set_proxy_port(70000).is_err());
+        assert!(engine.set_proxy_port(-1).is_err());
+    }
+
+    #[test]
+    fn a_check_for_old_settings_is_dropped() {
+        let mut engine = engine(None, at_once);
+        engine.check_network().unwrap();
+        // 结果收下之前又开始了一次（例如改了端口）：先到的这份是按旧设置测的，丢掉。
+        engine.network_generation += 1;
+        engine.wake();
+        assert!(engine.state.network.checking && !engine.state.network.checked);
     }
 
     /// 用假播放器、不存文件的引擎，和那个假播放器：看引擎让它做了什么。

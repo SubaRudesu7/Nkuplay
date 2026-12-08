@@ -106,7 +106,7 @@ impl App {
 
     fn token(&self, form: &[(&str, &str)]) -> Result<Token, Error> {
         let agent: ureq::Agent = ureq::Agent::config_builder()
-            // 环境变量或 Windows 系统代理；都没有就直连。
+            // 设置里填了代理端口就走代理，没填直连。
             .proxy(nkuplay_net::proxy())
             .http_status_as_error(false)
             .timeout_global(Some(TIMEOUT))

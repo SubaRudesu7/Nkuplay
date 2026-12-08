@@ -324,6 +324,47 @@ pub struct HomeMark {
     pub height: f64,
 }
 
+choice! {
+    /// 设置 · 网络里诊断卡的标题：按出口 IP 的国家写网络在哪。
+    pub enum NetPlace {
+        /// 还没测过，或查不到国家。
+        Unknown => ("Network", "网络"),
+        Domestic => ("Domestic network", "国内网络"),
+        Abroad => ("Overseas network", "海外网络"),
+    }
+}
+
+choice! {
+    /// 一个服务按现在的网络设置连不连得上。
+    pub enum NetStatus {
+        Checking => ("Checking", "检测中"),
+        Ok => ("Available", "可用"),
+        Down => ("Unavailable", "不可用"),
+    }
+}
+
+/// 诊断卡上的一行：一个服务连不连得上。
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct NetService {
+    pub id: i64,
+    /// “弹弹play”“TMDB”“Bangumi”“放送时间”。
+    pub name: String,
+    pub status: NetStatus,
+}
+
+/// 设置 · 网络的诊断：按现在的设置（填了代理端口走代理，没填直连）测各服务连不连得上。
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ffi", derive(uniffi::Record))]
+pub struct Network {
+    pub place: NetPlace,
+    pub services: Vec<NetService>,
+    /// 正在测。
+    pub checking: bool,
+    /// 测过至少一次。
+    pub checked: bool,
+}
+
 /// 本季新番上面的一个星期按钮。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
@@ -1140,6 +1181,9 @@ pub struct State {
     pub blocked: Vec<Word>,
     pub blocked_count: i64,
     pub keys: Keys,
+    /// 代理端口：填了就走 `http://127.0.0.1:端口`；0 是没填，直连。
+    pub proxy_port: i64,
+    pub network: Network,
 
     // ——播放页——
     /// 番名；没认出时是文件名。
@@ -1305,6 +1349,13 @@ commands! {
     SetAppearance => fn set_appearance(appearance: Appearance);
 
     SetFontColor => fn set_font_color(color: FontColor);
+
+    /// 设置代理端口（1 到 65535），以后的请求走 `http://127.0.0.1:端口`；0 是清空，直连。
+    /// 测过网络的话按新设置再测一遍。
+    SetProxyPort => fn set_proxy_port(port: i64);
+
+    /// 按现在的网络设置测一遍各服务连不连得上，和出口 IP 在哪。
+    CheckNetwork => fn check_network();
 
     SetStartPage => fn set_start_page(page: Page);
 

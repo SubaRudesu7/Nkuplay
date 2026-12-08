@@ -99,7 +99,7 @@ Rust 写的引擎通过 [UniFFI](https://github.com/mozilla/uniffi-rs) 导出给
 | `crates/nkuplay-danmaku` | 弹幕排版 |
 | `crates/nkuplay-dandanplay` | 弹弹play 客户端 |
 | `crates/nkuplay-bangumi` | Bangumi 客户端 |
-| `crates/nkuplay-net` | 网络请求（系统代理） |
+| `crates/nkuplay-net` | 网络请求（设置里的代理端口，默认直连）和网络诊断 |
 | `crates/nkuplay-ffi` | 给各平台界面的接口 |
 | `apps/windows` | Windows 界面 |
 

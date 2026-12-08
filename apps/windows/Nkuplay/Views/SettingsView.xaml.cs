@@ -20,6 +20,7 @@ internal enum SettingsTab
     Picture,
     Danmaku,
     Keys,
+    Network,
     About,
 }
 
@@ -36,6 +37,7 @@ public sealed partial class SettingsView : UserControl
         (SettingsTab.Picture, "画面", ""),
         (SettingsTab.Danmaku, "弹幕", ""),
         (SettingsTab.Keys, "快捷键", ""),
+        (SettingsTab.Network, "网络", ""),
         (SettingsTab.About, "关于", ""),
     ];
 
@@ -122,6 +124,7 @@ public sealed partial class SettingsView : UserControl
         SettingsTab.Picture => BuildPicture(),
         SettingsTab.Danmaku => BuildDanmaku(),
         SettingsTab.Keys => BuildKeys(),
+        SettingsTab.Network => BuildNetwork(),
         _ => BuildAbout(),
     };
 
@@ -709,6 +712,116 @@ public sealed partial class SettingsView : UserControl
             e.Handled = true;
             CloseRequested?.Invoke();
         }
+    }
+
+    // ——网络——
+
+    /// <summary>
+    /// 网络（定稿 design/player/s-net.png、s-net-direct.png）。“诊断”一张摘要卡：Wi-Fi 图标，标题写出口 IP 在哪
+    /// （国内网络 / 海外网络），下面各服务一行“名字：可用 / 不可用”（都是灰字），右边刷新图标，点整张卡按现在的设置重测；
+    /// 第一次打开这一类时自动测。“代理”一行代理端口：填了走 127.0.0.1:端口，空着直连。
+    /// </summary>
+    private FrameworkElement BuildNetwork()
+    {
+        Send(new Command.CheckNetwork());
+        return Stack(
+            Heading("网络"),
+            Ui.Section("诊断"),
+            Ui.Card(Diagnosis()),
+            Ui.Section("代理"),
+            Ui.Card(Ui.Row("代理端口", PortBox())));
+    }
+
+    /// <summary>诊断卡：整张是一个按钮，点了重测。</summary>
+    private Button Diagnosis()
+    {
+        var title = new TextBlock { FontSize = 14, LineHeight = 20, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 2) };
+        var lines = new StackPanel();
+        var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { title, lines } };
+        var wifi = Ui.Glyph("", 20);
+        wifi.VerticalAlignment = VerticalAlignment.Center;
+        var again = Ui.Glyph("", 14);
+        again.Style = Ui.Style("SecondaryGlyph");
+        again.VerticalAlignment = VerticalAlignment.Center;
+        var grid = new Grid { MinHeight = 76, Padding = new Thickness(16, 12, 16, 12), ColumnSpacing = 16 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(text, 1);
+        Grid.SetColumn(again, 2);
+        grid.Children.Add(wifi);
+        grid.Children.Add(text);
+        grid.Children.Add(again);
+        binder.OnUpdate(state =>
+        {
+            var network = state.Network;
+            title.Text = Labels.Of(network.Place);
+            while (lines.Children.Count < network.Services.Length)
+            {
+                var line = Ui.Secondary("", 12);
+                line.LineHeight = 18;
+                lines.Children.Add(line);
+            }
+            for (var i = 0; i < network.Services.Length; i++)
+            {
+                var service = network.Services[i];
+                ((TextBlock)lines.Children[i]).Text = $"{service.Name}：{Labels.Of(service.Status)}";
+            }
+        });
+        var button = new Button { Style = Ui.Style("RowButton"), Content = grid };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, "重新检测");
+        button.Click += (_, _) =>
+        {
+            if (binder.State?.Network.Checking != true)
+            {
+                Send(new Command.CheckNetwork());
+            }
+        };
+        return button;
+    }
+
+    /// <summary>代理端口：只能输数字；回车或离开输入框时生效，空着是直连，不在 1 到 65535 里的改回原来的。</summary>
+    private TextBox PortBox()
+    {
+        var box = new TextBox { Width = 120, MaxLength = 5, PlaceholderText = "例：7897", HorizontalAlignment = HorizontalAlignment.Right };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(box, "代理端口");
+        static string Shown(State? state) => state is { ProxyPort: > 0 } ? state.ProxyPort.ToString() : "";
+        box.BeforeTextChanging += (_, e) => e.Cancel = e.NewText.Any(c => !char.IsAsciiDigit(c));
+        void Commit()
+        {
+            var text = box.Text.Trim();
+            if (text == "")
+            {
+                Send(new Command.SetProxyPort(0));
+            }
+            else if (int.TryParse(text, out var port) && port is > 0 and <= 65535)
+            {
+                box.Text = port.ToString();
+                Send(new Command.SetProxyPort(port));
+            }
+            else
+            {
+                box.Text = Shown(binder.State);
+            }
+        }
+        box.KeyDown += (_, e) =>
+        {
+            if (e.Key == VirtualKey.Enter)
+            {
+                Commit();
+                e.Handled = true;
+            }
+        };
+        box.LostFocus += (_, _) => Commit();
+        binder.OnUpdate(state =>
+        {
+            // 正在输的不去改它。
+            if (box.FocusState == FocusState.Unfocused)
+            {
+                box.Text = Shown(state);
+            }
+        });
+        return box;
     }
 
     // ——关于——

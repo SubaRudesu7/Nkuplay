@@ -34,7 +34,7 @@ struct Http;
 impl Api for Http {
     fn data(&self) -> Result<Vec<u8>, String> {
         let agent: ureq::Agent = ureq::Agent::config_builder()
-            // 环境变量或 Windows 系统代理；都没有就直连。
+            // 设置里填了代理端口就走代理，没填直连。
             .proxy(nkuplay_net::proxy())
             .timeout_global(Some(Duration::from_secs(60)))
             .user_agent(concat!("nkuplay/", env!("CARGO_PKG_VERSION")))

@@ -1,116 +1,131 @@
-//! 网络请求走哪个代理：先看环境变量（`HTTPS_PROXY`、`ALL_PROXY` 等，和 ureq 默认的一样），
-//! 没有就用 Windows 的系统代理（“设置 → 网络 → 代理”里手动设的那个，Clash 等开“系统代理”时写的也是它），
-//! 都没有就直连。每次建客户端时读，用户中途开关代理以后新建的客户端就跟着变。
+//! 网络请求走哪条路：设置里填了代理端口就走 `http://127.0.0.1:端口`，没填就直连（用户定：默认直连，
+//! 不读环境变量和 Windows 系统代理）。引擎读设置时、用户改端口时调 [`set_port`]；客户端用 [`Agent`]，
+//! 端口改了下一次请求就跟着走新的路。
+//!
+//! 另有设置页“网络 · 诊断”用的两件事：[`reachable`]（一个网站连不连得上）和 [`country`]（出口 IP 在哪个国家）。
 
+use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 use ureq::Proxy;
+use ureq::config::ConfigBuilder;
+use ureq::typestate::AgentScope;
+
+/// 设置里的代理端口；0 是没填（直连）。
+static PORT: AtomicU16 = AtomicU16::new(0);
+
+/// 诊断时每个网站最多等多久。
+const PROBE_TIMEOUT: Duration = Duration::from_secs(8);
+
+/// 查出口 IP 国家的地址：应答里有一行 `loc=CN`。
+const TRACE_URL: &str = "https://www.cloudflare.com/cdn-cgi/trace";
+
+/// 换成设置里的代理端口；`None` 直连。
+pub fn set_port(port: Option<u16>) {
+    PORT.store(port.unwrap_or(0), Ordering::Relaxed);
+}
 
 /// 现在该走的代理；直连时为空。
 pub fn proxy() -> Option<Proxy> {
-    Proxy::try_from_env().or_else(|| system().and_then(|address| Proxy::new(&address).ok()))
+    proxy_at(PORT.load(Ordering::Relaxed))
 }
 
-/// Windows 系统代理的地址（`http://host:port` 或 `socks5://host:port`）；没开时为空。
-#[cfg(windows)]
-fn system() -> Option<String> {
-    let settings = r"Software\Microsoft\Windows\CurrentVersion\Internet Settings";
-    if registry::dword(settings, "ProxyEnable")? == 0 {
+/// 端口 `port` 的本机代理；0 是直连，为空。
+fn proxy_at(port: u16) -> Option<Proxy> {
+    if port == 0 {
         return None;
     }
-    address(&registry::string(settings, "ProxyServer")?)
+    Proxy::new(&format!("http://127.0.0.1:{port}")).ok()
 }
 
-#[cfg(not(windows))]
-fn system() -> Option<String> {
-    None
+/// 配好代理以外的设置（超时、User-Agent 等）。
+type Configure = dyn Fn(ConfigBuilder<AgentScope>) -> ConfigBuilder<AgentScope> + Send + Sync;
+
+/// 跟着代理设置走的 ureq 客户端：端口改了，下一次 [`Agent::get`] 按新端口重新建一个，
+/// 没改就一直用同一个（连接可以复用）。
+pub struct Agent {
+    configure: Arc<Configure>,
+    built: Mutex<Option<(u16, ureq::Agent)>>,
 }
 
-/// 系统代理设置里的 `ProxyServer` 换成代理地址。它可能是一个 `host:port`（所有协议都用它），
-/// 也可能按协议分开写：`http=host:port;https=host:port;socks=host:port`。先用 https 的，再 http，最后 socks。
-fn address(server: &str) -> Option<String> {
-    let server = server.trim();
-    if server.is_empty() {
-        return None;
-    }
-    if !server.contains('=') {
-        let first = server.split(';').next()?.trim();
-        return Some(with_scheme(first, "http"));
-    }
-    let entry = |name: &str| {
-        server.split(';').find_map(|part| {
-            let (key, value) = part.split_once('=')?;
-            (key.trim().eq_ignore_ascii_case(name) && !value.trim().is_empty())
-                .then(|| value.trim().to_string())
-        })
-    };
-    entry("https")
-        .or_else(|| entry("http"))
-        .map(|value| with_scheme(&value, "http"))
-        .or_else(|| entry("socks").map(|value| with_scheme(&value, "socks5")))
-}
-
-/// 没写协议的补上 `scheme://`。
-fn with_scheme(address: &str, scheme: &str) -> String {
-    if address.contains("://") {
-        address.to_string()
-    } else {
-        format!("{scheme}://{address}")
-    }
-}
-
-#[cfg(windows)]
-mod registry {
-    use windows_sys::Win32::Foundation::ERROR_SUCCESS;
-    use windows_sys::Win32::System::Registry::{
-        HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW,
-    };
-
-    fn wide(text: &str) -> Vec<u16> {
-        text.encode_utf16().chain(std::iter::once(0)).collect()
-    }
-
-    /// 当前用户的 `key` 下 DWORD 值 `name`；没有时为空。
-    pub fn dword(key: &str, name: &str) -> Option<u32> {
-        let (key, name) = (wide(key), wide(name));
-        let mut value = 0u32;
-        let mut size = std::mem::size_of::<u32>() as u32;
-        // SAFETY：传进去的字符串以 0 结尾，缓冲区和它的大小对得上。
-        let status = unsafe {
-            RegGetValueW(
-                HKEY_CURRENT_USER,
-                key.as_ptr(),
-                name.as_ptr(),
-                RRF_RT_REG_DWORD,
-                std::ptr::null_mut(),
-                (&mut value as *mut u32).cast(),
-                &mut size,
-            )
-        };
-        (status == ERROR_SUCCESS).then_some(value)
-    }
-
-    /// 当前用户的 `key` 下字符串值 `name`；没有时为空。
-    pub fn string(key: &str, name: &str) -> Option<String> {
-        let (key, name) = (wide(key), wide(name));
-        let mut buffer = vec![0u16; 1024];
-        let mut size = (buffer.len() * 2) as u32;
-        // SAFETY：同上；`size` 是缓冲区的字节数，返回时是写进去的字节数（含结尾的 0）。
-        let status = unsafe {
-            RegGetValueW(
-                HKEY_CURRENT_USER,
-                key.as_ptr(),
-                name.as_ptr(),
-                RRF_RT_REG_SZ,
-                std::ptr::null_mut(),
-                buffer.as_mut_ptr().cast(),
-                &mut size,
-            )
-        };
-        if status != ERROR_SUCCESS {
-            return None;
+impl Agent {
+    /// `configure` 配代理以外的设置；代理由这里按设置补上。
+    pub fn new(
+        configure: impl Fn(ConfigBuilder<AgentScope>) -> ConfigBuilder<AgentScope>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        Self {
+            configure: Arc::new(configure),
+            built: Mutex::new(None),
         }
-        let length = (size as usize / 2).saturating_sub(1).min(buffer.len());
-        Some(String::from_utf16_lossy(&buffer[..length]))
     }
+
+    /// 按现在的代理设置用的客户端。
+    pub fn get(&self) -> ureq::Agent {
+        let port = PORT.load(Ordering::Relaxed);
+        let mut built = self.built.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((at, agent)) = built.as_ref()
+            && *at == port
+        {
+            return agent.clone();
+        }
+        let agent: ureq::Agent = (self.configure)(ureq::Agent::config_builder())
+            .proxy(proxy_at(port))
+            .build()
+            .into();
+        *built = Some((port, agent.clone()));
+        agent
+    }
+}
+
+impl Clone for Agent {
+    fn clone(&self) -> Self {
+        Self {
+            configure: Arc::clone(&self.configure),
+            built: Mutex::new(None),
+        }
+    }
+}
+
+impl std::fmt::Debug for Agent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Agent")
+            .field("port", &PORT.load(Ordering::Relaxed))
+            .finish_non_exhaustive()
+    }
+}
+
+/// 诊断用的客户端：按现在的设置走，不管应答是几，等 [`PROBE_TIMEOUT`]。
+fn probe() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .proxy(proxy())
+        .http_status_as_error(false)
+        .timeout_global(Some(PROBE_TIMEOUT))
+        .user_agent(concat!("nkuplay/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .into()
+}
+
+/// 按现在的设置连得上 `url` 吗：TLS 握手成功、服务器有应答（不管应答是几）就算连得上。会阻塞。
+pub fn reachable(url: &str) -> bool {
+    probe().get(url).call().is_ok()
+}
+
+/// 按现在的设置出去时，出口 IP 在哪个国家（两个大写字母，例如 `CN`）；查不到时为空。会阻塞。
+pub fn country() -> Option<String> {
+    let mut response = probe().get(TRACE_URL).call().ok()?;
+    let text = response.body_mut().read_to_string().ok()?;
+    trace_country(&text)
+}
+
+/// 从 Cloudflare trace 的应答里找 `loc=XX` 那一行。
+fn trace_country(text: &str) -> Option<String> {
+    text.lines()
+        .find_map(|line| line.trim().strip_prefix("loc="))
+        .map(|code| code.trim().to_ascii_uppercase())
+        .filter(|code| code.len() == 2 && code.chars().all(|c| c.is_ascii_alphabetic()))
 }
 
 #[cfg(test)]
@@ -118,27 +133,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn one_address_is_used_for_everything() {
-        assert_eq!(
-            address("127.0.0.1:7897").as_deref(),
-            Some("http://127.0.0.1:7897")
-        );
-        assert_eq!(address("  "), None);
-    }
-
-    #[test]
-    fn per_protocol_addresses_prefer_https() {
-        assert_eq!(
-            address("http=a:1;https=b:2;socks=c:3").as_deref(),
-            Some("http://b:2")
-        );
-        assert_eq!(address("ftp=a:1;http=d:4").as_deref(), Some("http://d:4"));
-        assert_eq!(address("socks=c:3").as_deref(), Some("socks5://c:3"));
-    }
-
-    #[test]
-    fn the_proxy_can_be_built_from_the_address() {
-        let proxy = Proxy::new(&address("127.0.0.1:7897").unwrap()).unwrap();
+    fn an_empty_port_means_direct() {
+        assert!(proxy_at(0).is_none());
+        let proxy = proxy_at(7897).unwrap();
         assert_eq!((proxy.host(), proxy.port()), ("127.0.0.1", 7897));
+    }
+
+    #[test]
+    fn the_agent_is_rebuilt_when_the_port_changes() {
+        let agent = Agent::new(|config| config);
+        set_port(Some(7897));
+        let first = agent.get();
+        assert_eq!(first.config().proxy().map(|p| p.port()), Some(7897));
+        set_port(None);
+        assert!(agent.get().config().proxy().is_none());
+    }
+
+    #[test]
+    fn the_country_comes_from_the_loc_line() {
+        let trace = "fl=1\nh=www.cloudflare.com\nip=1.2.3.4\nloc=cn\ntls=TLSv1.3\n";
+        assert_eq!(trace_country(trace).as_deref(), Some("CN"));
+        assert_eq!(trace_country("ip=1.2.3.4\n"), None);
+        assert_eq!(trace_country("loc=XX1\n"), None);
     }
 }

@@ -61,6 +61,8 @@ pub struct Settings {
     pub keys: BTreeMap<String, String>,
     /// 媒体库的排序。
     pub library_sort: String,
+    /// 代理端口；0 是没填，直连。
+    pub proxy_port: u16,
 }
 
 impl Default for Settings {
@@ -105,6 +107,7 @@ impl Default for Settings {
             blocked: Vec::new(),
             keys: BTreeMap::new(),
             library_sort: "added".into(),
+            proxy_port: 0,
         }
     }
 }

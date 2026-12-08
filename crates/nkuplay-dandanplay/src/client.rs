@@ -39,7 +39,7 @@ impl ChineseConversion {
 pub struct Client {
     base_url: String,
     credentials: Credentials,
-    agent: ureq::Agent,
+    agent: nkuplay_net::Agent,
 }
 
 impl Client {
@@ -49,15 +49,14 @@ impl Client {
 
     /// 连接另一台使用同样 API 的服务器，例如代为保管 AppSecret 的中转服务器，或测试服务器。
     pub fn with_base_url(credentials: Credentials, base_url: impl Into<String>) -> Self {
-        let agent = ureq::Agent::config_builder()
-            // 环境变量或 Windows 系统代理；都没有就直连。
-            .proxy(nkuplay_net::proxy())
-            // 拒绝应答由我们自己读：403 会在响应头里说明原因。
-            .http_status_as_error(false)
-            .timeout_global(Some(TIMEOUT))
-            .user_agent(USER_AGENT)
-            .build()
-            .into();
+        // 代理跟着设置走（填了端口走代理，没填直连）。
+        let agent = nkuplay_net::Agent::new(|config| {
+            config
+                // 拒绝应答由我们自己读：403 会在响应头里说明原因。
+                .http_status_as_error(false)
+                .timeout_global(Some(TIMEOUT))
+                .user_agent(USER_AGENT)
+        });
         Self {
             base_url: base_url.into().trim_end_matches('/').to_string(),
             credentials,
@@ -139,7 +138,7 @@ impl Client {
     }
 
     fn get<T: DeserializeOwned>(&self, path: &str, query: &[(&str, &str)]) -> Result<T, Error> {
-        let mut request = self.agent.get(format!("{}{path}", self.base_url));
+        let mut request = self.agent.get().get(format!("{}{path}", self.base_url));
         for (name, value) in self.headers(path, now()) {
             request = request.header(name, value);
         }
@@ -152,6 +151,7 @@ impl Client {
     fn post<T: DeserializeOwned>(&self, path: &str, body: String) -> Result<T, Error> {
         let mut request = self
             .agent
+            .get()
             .post(format!("{}{path}", self.base_url))
             .header("Content-Type", "application/json");
         for (name, value) in self.headers(path, now()) {

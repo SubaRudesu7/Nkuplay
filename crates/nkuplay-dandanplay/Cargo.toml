@@ -14,5 +14,5 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 ureq = "3"
-# 走系统代理。
+# 代理跟着设置里的端口走。
 nkuplay-net.workspace = true

@@ -23,7 +23,7 @@ const MAX_PAGES: i64 = 20;
 pub struct Client {
     base_url: String,
     token: String,
-    agent: ureq::Agent,
+    agent: nkuplay_net::Agent,
 }
 
 impl Client {
@@ -32,14 +32,13 @@ impl Client {
     }
 
     pub fn with_base_url(token: impl Into<String>, base_url: impl Into<String>) -> Self {
-        let agent = ureq::Agent::config_builder()
-            // 环境变量或 Windows 系统代理；都没有就直连。
-            .proxy(nkuplay_net::proxy())
-            .http_status_as_error(false)
-            .timeout_global(Some(TIMEOUT))
-            .user_agent(USER_AGENT)
-            .build()
-            .into();
+        // 代理跟着设置走（填了端口走代理，没填直连）。
+        let agent = nkuplay_net::Agent::new(|config| {
+            config
+                .http_status_as_error(false)
+                .timeout_global(Some(TIMEOUT))
+                .user_agent(USER_AGENT)
+        });
         Self {
             base_url: base_url.into().trim_end_matches('/').to_string(),
             token: token.into(),
@@ -152,6 +151,7 @@ impl Client {
     fn get<T: DeserializeOwned>(&self, path: &str, query: &[(&str, String)]) -> Result<T, Error> {
         let mut request = self
             .agent
+            .get()
             .get(format!("{}{path}", self.base_url))
             .header("Accept", "application/json");
         // 没有令牌时只能读公开的（例如条目的剧集）。
@@ -168,8 +168,8 @@ impl Client {
     fn send(&self, method: &str, path: &str, body: String) -> Result<(), Error> {
         let url = format!("{}{path}", self.base_url);
         let request = match method {
-            "PATCH" => self.agent.patch(url),
-            _ => self.agent.post(url),
+            "PATCH" => self.agent.get().patch(url),
+            _ => self.agent.get().post(url),
         };
         let response = request
             .header("Authorization", format!("Bearer {}", self.token))

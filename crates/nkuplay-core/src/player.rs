@@ -359,6 +359,7 @@ impl NkuplayEngine {
         state.appearance = settings::appearance_of(&s.appearance);
         state.start_page = settings::page_of(&s.start_page);
         state.font_color = settings::font_color_of(&s.font_color);
+        state.proxy_port = i64::from(s.proxy_port);
         // 副本被删了就当没选。
         state.background = Some(Path::new(&s.background))
             .filter(|path| !s.background.is_empty() && path.is_file())
@@ -441,6 +442,8 @@ impl NkuplayEngine {
     /// 设置交给播放内核。
     pub(crate) fn apply_settings(&self) {
         let s = &self.settings;
+        // 填了代理端口走本机代理，没填直连；以后的请求都跟着走。
+        nkuplay_net::set_port(Some(s.proxy_port).filter(|port| *port != 0));
         nkuplay_mpv::set_property("hwdec", if s.hwdec { "auto-safe" } else { "no" });
         nkuplay_mpv::set_property(
             "demuxer-max-bytes",

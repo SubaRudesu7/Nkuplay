@@ -82,6 +82,20 @@ internal static class Labels
         _ => color.ToString(),
     };
 
+    public static string Of(NetPlace place) => place switch
+    {
+        NetPlace.Domestic => "国内网络",
+        NetPlace.Abroad => "海外网络",
+        _ => "网络",
+    };
+
+    public static string Of(NetStatus status) => status switch
+    {
+        NetStatus.Ok => "可用",
+        NetStatus.Down => "不可用",
+        _ => "检测中",
+    };
+
     public static string Of(AfterEnd after) => after switch
     {
         AfterEnd.Next => "下一话",

@@ -58,7 +58,7 @@ impl Size {
 /// 真的 TMDB。
 struct Http {
     key: String,
-    agent: ureq::Agent,
+    agent: nkuplay_net::Agent,
 }
 
 #[derive(Deserialize)]
@@ -74,13 +74,12 @@ struct Still {
 
 impl Http {
     fn new(key: &str) -> Self {
-        let agent = ureq::Agent::config_builder()
-            // 环境变量或 Windows 系统代理；都没有就直连。
-            .proxy(nkuplay_net::proxy())
-            .timeout_global(Some(Duration::from_secs(20)))
-            .user_agent(concat!("nkuplay/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .into();
+        // 代理跟着设置走（填了端口走代理，没填直连）。
+        let agent = nkuplay_net::Agent::new(|config| {
+            config
+                .timeout_global(Some(Duration::from_secs(20)))
+                .user_agent(concat!("nkuplay/", env!("CARGO_PKG_VERSION")))
+        });
         Self {
             key: key.to_string(),
             agent,
@@ -96,7 +95,7 @@ impl Http {
 impl Api for Http {
     fn stills(&self, tv: i64, season: u32, episode: u32) -> Result<Vec<String>, String> {
         let url = format!("{API}/tv/{tv}/season/{season}/episode/{episode}/images");
-        let mut request = self.agent.get(url);
+        let mut request = self.agent.get().get(url);
         request = if self.bearer() {
             request.header("Authorization", format!("Bearer {}", self.key))
         } else {
@@ -118,6 +117,7 @@ impl Api for Http {
     fn image(&self, size: Size, file_path: &str) -> Result<Vec<u8>, String> {
         let response = self
             .agent
+            .get()
             .get(format!("{IMAGES}{}{file_path}", size.path()))
             .call()
             .map_err(|error| error.to_string())?;

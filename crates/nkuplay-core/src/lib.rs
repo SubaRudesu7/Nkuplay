@@ -69,6 +69,8 @@ enum Arrival {
     ShotLooks(Vec<(PathBuf, bool)>),
     /// 新番的播出时间。
     Airtimes(airtimes::Table),
+    /// 第一项那一季新番找到的 Bangumi 条目编号（作品编号，条目编号；0 是没有）。
+    Subjects(String, Vec<(i64, i64)>),
     /// 播放内核报回的章节和编码信息，带着发起时的 `generation`。
     Media(u64, nkuplay_mpv::MediaInfo),
     /// 播放页那部番的资料或一集缩略图取到了，带着发起时的 `generation`。
@@ -258,6 +260,10 @@ pub struct NkuplayEngine {
     /// 新番播出时间的来源，和现在有的播出时间。
     airtimes_source: Arc<airtimes::Source>,
     airtimes: airtimes::Table,
+    /// 按 AniDB 编号对不上播出时间的新番各是 Bangumi 的哪个条目，按季记着。
+    subjects: airtimes::Subjects,
+    /// 正在后台找这些条目编号。
+    subjects_loading: bool,
     /// 继续观看和媒体库，以及存放它们的地方。
     library: Library,
     store: library::Store,
@@ -655,7 +661,7 @@ impl NkuplayEngine {
                 nav_shown: Vec::new(),
                 resume: true,
                 auto_fullscreen: false,
-                after_end: AfterEnd::Next,
+                after_end: AfterEnd::Stop,
                 countdown: 10.0,
                 skip_mode: SkipMode::Button,
                 skip_seconds: 90.0,
@@ -742,6 +748,8 @@ impl NkuplayEngine {
             shin_source: Arc::new(sources.shin),
             airtimes_source: Arc::new(sources.airtimes),
             airtimes: airtimes::Table::default(),
+            subjects: airtimes::Subjects::default(),
+            subjects_loading: false,
             season: None,
             library,
             store,
@@ -1020,7 +1028,9 @@ impl NkuplayEngine {
             .filter(|anime| weekday(anime.day) == *day)
             .map(|anime| {
                 let (poster, has_poster) = poster(anime.poster.as_deref());
-                let first = self.airtimes.first_airing(&anime.title);
+                let first =
+                    self.airtimes
+                        .first_airing(anime.id, self.subjects.of(anime.id), &anime.title);
                 let anime = ShinAnime {
                     id: anime.id,
                     title: anime.title.clone(),
@@ -1695,6 +1705,48 @@ impl NkuplayEngine {
         self.season = Some(season);
         self.publish_shin();
         self.publish_today();
+        self.want_subjects();
+    }
+
+    /// 播出时间按 AniDB 编号对不上的新番：读出这一季记下的 Bangumi 条目编号，还不知道的在后台
+    /// 取弹弹play 详情、看 Bangumi.tv 链接（一部一部地取，每季每部只取一次）。要有新番列表和播出时间。
+    fn want_subjects(&mut self) {
+        let Some(season) = &self.season else {
+            return;
+        };
+        if self.subjects.season != season.id {
+            self.subjects = self.airtimes_source.cached_subjects(&season.id);
+            if !self.subjects.found.is_empty() {
+                self.publish_shin();
+                self.publish_today();
+            }
+        }
+        let Some(season) = &self.season else {
+            return;
+        };
+        if self.airtimes.is_empty() || self.subjects_loading || !self.details_source.available() {
+            return;
+        }
+        let missing: Vec<i64> = season
+            .anime
+            .iter()
+            .map(|anime| anime.id)
+            .filter(|id| !self.airtimes.knows_anidb(*id) && !self.subjects.found.contains_key(id))
+            .collect();
+        if missing.is_empty() {
+            return;
+        }
+        self.subjects_loading = true;
+        let season = season.id.clone();
+        let details = Arc::clone(&self.details_source);
+        self.in_background(move || {
+            // 取不到的不记，下次再试。
+            let found = missing
+                .into_iter()
+                .filter_map(|id| Some((id, details.subject(id).ok()?.unwrap_or(0))))
+                .collect();
+            Arrival::Subjects(season, found)
+        });
     }
 
     /// 在后台向弹弹play 取新番列表。
@@ -1720,6 +1772,7 @@ impl NkuplayEngine {
             self.airtimes = table;
             self.publish_shin();
             self.publish_today();
+            self.want_subjects();
         }
         if fresh || !self.airtimes_source.available() {
             return;
@@ -2698,6 +2751,16 @@ impl nkuplay_protocol::Engine for NkuplayEngine {
                     self.airtimes = table;
                     self.publish_shin();
                     self.publish_today();
+                    self.want_subjects();
+                }
+                Arrival::Subjects(season, found) => {
+                    self.subjects_loading = false;
+                    if season == self.subjects.season {
+                        self.subjects.found.extend(found);
+                        self.airtimes_source.save_subjects(&self.subjects);
+                        self.publish_shin();
+                        self.publish_today();
+                    }
                 }
                 Arrival::Thumb(key, episode, path) => {
                     let wanted = self.detail_tmdb();
@@ -3757,6 +3820,67 @@ mod tests {
         assert_eq!(engine.state.shin_month, 10);
         let on: Vec<_> = engine.state.shin_days.iter().map(|day| day.on).collect();
         assert_eq!(on, [true, false, false, false, false, false, false]);
+    }
+
+    #[test]
+    fn times_not_found_by_anidb_are_found_through_the_bangumi_link_in_the_details() {
+        // 19955 在 bangumi-data 里有 AniDB 编号；19444 没有，只能看详情里的 Bangumi.tv 链接。
+        let list = shin::tests::FakeApi {
+            list: vec![
+                shin::tests::intro(19955, "冷淡的佐藤同学只对我撒娇", 2),
+                shin::tests::intro(19444, "药屋少女的呢喃 续篇", 6),
+            ],
+            ..shin::tests::FakeApi::default()
+        };
+        let mut found = details::tests::lara();
+        found.online_databases = vec![nkuplay_dandanplay::OnlineDatabase {
+            name: "Bangumi.tv".into(),
+            url: "https://bangumi.tv/subject/500100".into(),
+        }];
+        let api = details::tests::FakeApi {
+            details: Some(found),
+            ..details::tests::FakeApi::default()
+        };
+        let calls = Arc::clone(&api.calls);
+        let mut engine = NkuplayEngine::new(
+            None,
+            Sources {
+                shin: shin::Source::new(Some(Box::new(list)), None),
+                airtimes: airtimes::Source::new(
+                    Some(Box::new(airtimes::tests::FakeApi::default())),
+                    None,
+                ),
+                details: details::Source::new(Some(Box::new(api)), None),
+                ..no_sources()
+            },
+            library::Store::new(None),
+            today(),
+            at_once,
+        );
+        engine.load_shin().unwrap();
+        engine.load_home().unwrap();
+        engine.wake();
+        let time = |engine: &NkuplayEngine, day: Weekday| {
+            engine
+                .shows_on(&day)
+                .first()
+                .and_then(|(_, first)| *first)
+                .map(|first| first.to_rfc3339())
+        };
+        assert_eq!(
+            time(&engine, Weekday::Tuesday).as_deref(),
+            Some("2026-10-06T13:00:00+00:00")
+        );
+        assert_eq!(
+            time(&engine, Weekday::Saturday).as_deref(),
+            Some("2026-10-03T16:00:00+00:00")
+        );
+        // 只为按 AniDB 对不上的那一部取了详情，再来一遍也不重取。
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(engine.subjects.of(19444), Some(500100));
+        engine.want_subjects();
+        engine.wake();
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     #[test]

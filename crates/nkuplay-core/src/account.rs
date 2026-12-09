@@ -15,7 +15,6 @@ use crate::{Arrival, NkuplayEngine, details, home, library::Library, player, uni
 use chrono::{DateTime, FixedOffset, Local, TimeZone};
 use nkuplay_bangumi::{
     App, Client, Collection, CollectionType, Episode, EpisodeCollection, Error, Token, User,
-    subject_id_of,
 };
 use nkuplay_protocol::{AccountPhase, CommandError, Effect, MediaSource, WatchingShow};
 use serde::{Deserialize, Serialize};
@@ -757,12 +756,7 @@ impl SyncJob<'_> {
         let subject = info
             .details
             .as_ref()
-            .and_then(|details| {
-                details
-                    .online_databases
-                    .iter()
-                    .find_map(|site| subject_id_of(&site.url))
-            })
+            .and_then(details::bangumi_subject)
             .unwrap_or(0);
         self.subjects.insert(anime_id, subject);
         self.found.insert(anime_id, subject);

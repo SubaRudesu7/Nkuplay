@@ -75,7 +75,8 @@ impl Default for Settings {
             nav: PAGES.iter().map(|page| (page.to_string(), true)).collect(),
             resume: true,
             auto_fullscreen: false,
-            after_end: "next".into(),
+            // 播完一集默认暂停；以前存下的设置照旧。
+            after_end: "stop".into(),
             countdown: 10.0,
             skip_mode: "button".into(),
             skip_seconds: 90.0,
@@ -452,6 +453,8 @@ mod tests {
         assert_eq!(appearance_of(&settings.appearance), Appearance::Dark);
         assert_eq!(settings.seek_step, 10);
         assert!(settings.resume);
+        // 播完一集默认暂停。
+        assert_eq!(after_end_of(&settings.after_end), AfterEnd::Stop);
         let pages: Vec<_> = settings
             .nav
             .iter()

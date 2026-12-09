@@ -617,7 +617,8 @@ choice! {
     pub enum AfterEnd {
         Next => ("Next", "下一话"),
         Loop => ("Loop", "循环"),
-        Stop => ("Stop", "停住"),
+        /// 停在最后一帧（默认）。
+        Stop => ("Pause", "暂停"),
         Back => ("Back", "返回"),
     }
 }

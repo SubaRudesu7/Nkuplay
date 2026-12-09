@@ -661,7 +661,7 @@ impl NkuplayEngine {
                 nav_shown: Vec::new(),
                 resume: true,
                 auto_fullscreen: false,
-                after_end: AfterEnd::Next,
+                after_end: AfterEnd::Stop,
                 countdown: 10.0,
                 skip_mode: SkipMode::Button,
                 skip_seconds: 90.0,

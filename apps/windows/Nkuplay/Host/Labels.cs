@@ -100,7 +100,7 @@ internal static class Labels
     {
         AfterEnd.Next => "下一话",
         AfterEnd.Loop => "循环",
-        AfterEnd.Stop => "停住",
+        AfterEnd.Stop => "暂停",
         AfterEnd.Back => "返回",
         _ => after.ToString(),
     };

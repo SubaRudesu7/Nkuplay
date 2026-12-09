@@ -92,6 +92,21 @@ impl Source {
         serde_json::from_slice(&std::fs::read(self.file(anime_id)?).ok()?).ok()
     }
 
+    /// 作品 `anime_id` 是 Bangumi 的哪个条目：缓存里有详情（不管新旧）就看它，没有就只取详情
+    /// （不取短评、不存缓存）。详情里没有 Bangumi.tv 链接时为 `Ok(None)`；取不到是错误。会阻塞。
+    pub fn subject(&self, anime_id: i64) -> Result<Option<i64>, String> {
+        let details = match self.cached(anime_id) {
+            Some(info) => info.details,
+            None => self
+                .api
+                .as_ref()
+                .ok_or_else(|| "this build has no dandanplay credentials".to_string())?
+                .details(anime_id)
+                .map_err(|error| error.to_string())?,
+        };
+        Ok(details.as_ref().and_then(bangumi_subject))
+    }
+
     /// 向弹弹play 取作品 `anime_id` 的详情和第一页短评，记作 `now` 时取到，存进缓存。会阻塞。
     /// 短评取不到不算失败，当作没有。
     pub fn download(&self, anime_id: i64, now: u64) -> Result<Info, String> {
@@ -117,6 +132,14 @@ impl Source {
         }
         Ok(info)
     }
+}
+
+/// 详情里 Bangumi.tv 资料站链接的条目编号；没有时为空。
+pub fn bangumi_subject(details: &BangumiDetails) -> Option<i64> {
+    details
+        .online_databases
+        .iter()
+        .find_map(|site| nkuplay_bangumi::subject_id_of(&site.url))
 }
 
 /// 剧集的分组。

@@ -1369,6 +1369,10 @@ commands! {
     /// 用 Bangumi 的 OAuth 登录：打开浏览器授权，授权完自动回来。
     SignIn => fn sign_in();
 
+    /// 浏览器授权完转到了回调地址 `url`（安卓：系统把 `nkuplay://callback?code=…&state=…`
+    /// 交回应用），拿它换令牌。Windows 在本机端口上自己接，用不着。
+    FinishSignIn => fn finish_sign_in(url: String);
+
     /// 不等浏览器授权了。
     CancelSignIn => fn cancel_sign_in();
 

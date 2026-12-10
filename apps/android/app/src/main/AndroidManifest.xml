@@ -24,6 +24,21 @@
             </intent-filter>
         </activity>
 
+        <!-- Bangumi 授权完浏览器转到 nkuplay://callback，交给引擎换令牌。 -->
+        <activity
+            android:name=".SignInCallbackActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="nkuplay" android:host="callback" />
+            </intent-filter>
+        </activity>
+
         <!-- 播放页只横屏；转屏、换尺寸不重建，Surface 照常跟着变。 -->
         <activity
             android:name=".player.PlayerActivity"

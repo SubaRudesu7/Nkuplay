@@ -26,8 +26,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-/// OAuth 回调的端口：在 bgm.tv/dev/app 注册应用时，回调地址填 [`redirect`] 给出的这个。
+/// Windows 上 OAuth 回调的端口：在 bgm.tv/dev/app 注册应用时，回调地址填 [`redirect`] 给出的这个。
 pub(crate) const REDIRECT_PORT: u16 = 61423;
+/// 安卓上 OAuth 的回调地址：浏览器转到它时，系统按清单里登记的把它交回应用。
+/// bgm.tv/dev/app 的应用设置里也要加上这个地址。
+const CALLBACK_LINK: &str = "nkuplay://callback";
+/// 授权完是不是由系统把回调地址交回应用、界面再发 `FinishSignIn`（安卓），
+/// 而不是在本机端口上自己接（Windows）。
+const BY_LINK: bool = cfg!(target_os = "android");
 /// next.bgm.tv 上生成令牌的那一页。
 const TOKEN_PAGE: &str = "https://next.bgm.tv/demo/access-token";
 /// 多久自动同步一次；看完一集以后多久发出去（几集连着看完时一起发）。
@@ -40,7 +46,11 @@ const AUTHORIZE_WAIT: Duration = Duration::from_secs(5 * 60);
 const FILE: &str = "account.json";
 
 pub(crate) fn redirect() -> String {
-    format!("http://127.0.0.1:{REDIRECT_PORT}/callback")
+    if BY_LINK {
+        CALLBACK_LINK.to_string()
+    } else {
+        format!("http://127.0.0.1:{REDIRECT_PORT}/callback")
+    }
 }
 
 /// 令牌存在哪里。
@@ -244,6 +254,10 @@ pub(crate) struct Account {
     syncing: bool,
     /// 等着浏览器授权的那个后台任务的“别等了”。
     waiting: Option<Arc<AtomicBool>>,
+    /// 授权完由系统把回调地址交回来（见 [`BY_LINK`]）；测试里改。
+    by_link: bool,
+    /// 交回来时要对上的 `state`；不在等时为空。
+    expected: Option<String>,
     /// 每登录、退出一次加一：还在路上的结果属于以前的登录就丢掉。
     generation: u64,
     pub(crate) next_sync: Option<Instant>,
@@ -266,6 +280,8 @@ impl Account {
             problem: String::new(),
             syncing: false,
             waiting: None,
+            by_link: BY_LINK,
+            expected: None,
             generation: 0,
             next_sync: None,
         };
@@ -311,6 +327,7 @@ impl Account {
         if let Some(stop) = self.waiting.take() {
             stop.store(true, Ordering::SeqCst);
         }
+        self.expected = None;
     }
 }
 
@@ -408,33 +425,65 @@ impl NkuplayEngine {
                 "this build has no Bangumi client_id and client_secret",
             ));
         };
-        // 先在这里占住端口，浏览器转回来时一定有人接。
-        let listener = match TcpListener::bind(("127.0.0.1", REDIRECT_PORT)) {
-            Ok(listener) => listener,
-            Err(_) => {
-                self.account.problem = format!("端口 {REDIRECT_PORT} 被占用");
-                self.publish_account();
-                return Ok(());
+        // 在本机端口上接的，先在这里占住端口，浏览器转回来时一定有人接。
+        let listener = if self.account.by_link {
+            None
+        } else {
+            match TcpListener::bind(("127.0.0.1", REDIRECT_PORT)) {
+                Ok(listener) => Some(listener),
+                Err(_) => {
+                    self.account.problem = format!("端口 {REDIRECT_PORT} 被占用");
+                    self.publish_account();
+                    return Ok(());
+                }
             }
         };
         self.account.stop_waiting();
-        let stop = Arc::new(AtomicBool::new(false));
-        self.account.waiting = Some(stop.clone());
         self.account.generation += 1;
         self.account.phase = AccountPhase::Authorizing;
         self.account.problem.clear();
         self.effects.push(Effect::OpenUrl { url });
-        let generation = self.account.generation;
-        let remote = self.account.remote.clone();
-        self.in_background(move || {
-            let result = wait_for_code(listener, &state, &stop).and_then(|code| {
-                let token = remote.exchange(&code).map_err(|error| words(&error))?;
-                let user = remote.me(&token).map_err(|error| words(&error))?;
-                Ok((token, user))
-            });
-            Arrival::SignedIn(generation, result)
-        });
+        match listener {
+            // 系统把回调地址交回应用后，界面发 FinishSignIn。
+            None => self.account.expected = Some(state),
+            Some(listener) => {
+                let stop = Arc::new(AtomicBool::new(false));
+                self.account.waiting = Some(stop.clone());
+                let generation = self.account.generation;
+                let remote = self.account.remote.clone();
+                self.in_background(move || {
+                    let result = wait_for_code(listener, &state, &stop)
+                        .and_then(|code| signed_in_with(remote.as_ref(), &code));
+                    Arrival::SignedIn(generation, result)
+                });
+            }
+        }
         self.publish_account();
+        Ok(())
+    }
+
+    pub(crate) fn finish_sign_in_at(&mut self, url: &str) -> Result<(), CommandError> {
+        // 不在等授权（例如取消了以后才转回来）时不理。
+        let Some(state) = self.account.expected.clone() else {
+            return Ok(());
+        };
+        let query = url.split_once('?').map_or("", |(_, query)| query);
+        let query = query.split('#').next().unwrap_or("");
+        // `state` 对不上：别的网页冒充的回调，接着等。
+        let Some(result) = callback_result(query, &state) else {
+            return Ok(());
+        };
+        self.account.expected = None;
+        let generation = self.account.generation;
+        match result {
+            Ok(code) => {
+                let remote = self.account.remote.clone();
+                self.in_background(move || {
+                    Arrival::SignedIn(generation, signed_in_with(remote.as_ref(), &code))
+                });
+            }
+            Err(reason) => self.take_signed_in(generation, Err(reason)),
+        }
         Ok(())
     }
 
@@ -1017,6 +1066,20 @@ fn answer_callback(mut stream: TcpStream, state: &str) -> Option<Result<String, 
         reply(&mut stream, "404 Not Found", "");
         return None;
     }
+    let Some(result) = callback_result(query, state) else {
+        reply(&mut stream, "400 Bad Request", "");
+        return None;
+    };
+    match &result {
+        Ok(_) => reply(&mut stream, "200 OK", "已登录 Nkuplay，可以关掉这一页了。"),
+        Err(_) => reply(&mut stream, "200 OK", "没有授权。"),
+    }
+    Some(result)
+}
+
+/// 回调地址的查询串 `query` 里的结果：带着 `code` 是授权了，没有是用户拒绝了。
+/// `state` 对不上（不是这次登录的回调）时为空。
+fn callback_result(query: &str, state: &str) -> Option<Result<String, String>> {
     let field = |name: &str| {
         query.split('&').find_map(|pair| {
             let (key, value) = pair.split_once('=')?;
@@ -1024,19 +1087,20 @@ fn answer_callback(mut stream: TcpStream, state: &str) -> Option<Result<String, 
         })
     };
     if field("state").as_deref() != Some(state) {
-        reply(&mut stream, "400 Bad Request", "");
         return None;
     }
-    match field("code").filter(|code| !code.is_empty()) {
-        Some(code) => {
-            reply(&mut stream, "200 OK", "已登录 Nkuplay，可以关掉这一页了。");
-            Some(Ok(code))
-        }
-        None => {
-            reply(&mut stream, "200 OK", "没有授权。");
-            Some(Err("没有授权".to_string()))
-        }
-    }
+    Some(
+        field("code")
+            .filter(|code| !code.is_empty())
+            .ok_or_else(|| "没有授权".to_string()),
+    )
+}
+
+/// 拿授权码换令牌，再问令牌是谁的。
+fn signed_in_with(remote: &dyn Remote, code: &str) -> SignedIn {
+    let token = remote.exchange(code).map_err(|error| words(&error))?;
+    let user = remote.me(&token).map_err(|error| words(&error))?;
+    Ok((token, user))
 }
 
 /// 百分号解码（`+` 当空格）。
@@ -1592,5 +1656,68 @@ mod tests {
         ));
         engine.cancel_sign_in_at().unwrap();
         assert_eq!(engine.state.account_phase, AccountPhase::SignedOut);
+    }
+
+    /// 安卓那样：开始授权，返回授权页地址里的 `state`。
+    fn authorize_by_link(engine: &mut NkuplayEngine) -> String {
+        engine.account.by_link = true;
+        engine.sign_in_at().unwrap();
+        assert_eq!(engine.state.account_phase, AccountPhase::Authorizing);
+        let Some(Effect::OpenUrl { url }) = engine.effects.last() else {
+            panic!("the browser was not opened");
+        };
+        url.split("state=").nth(1).unwrap().to_string()
+    }
+
+    #[test]
+    fn the_callback_link_handed_back_signs_in() {
+        let fake = Arc::new(Fake::default());
+        let mut engine = engine(fake.clone(), Arc::new(Memory::default()));
+        // 不在等授权时交回来的不理。
+        engine
+            .finish_sign_in_at("nkuplay://callback?code=x&state=s")
+            .unwrap();
+        assert_eq!(engine.state.account_phase, AccountPhase::SignedOut);
+        let state = authorize_by_link(&mut engine);
+        // 不是这次登录的：接着等。
+        engine
+            .finish_sign_in_at("nkuplay://callback?code=x&state=other")
+            .unwrap();
+        assert_eq!(engine.state.account_phase, AccountPhase::Authorizing);
+        engine
+            .finish_sign_in_at(&format!("nkuplay://callback?code=a%2Bb&state={state}"))
+            .unwrap();
+        engine.wake();
+        assert_eq!(engine.state.account_phase, AccountPhase::SignedIn);
+        assert_eq!(fake.calls()[0], "me from-a+b");
+    }
+
+    #[test]
+    fn a_refused_authorization_handed_back_signs_nobody_in() {
+        let fake = Arc::new(Fake::default());
+        let mut engine = engine(fake.clone(), Arc::new(Memory::default()));
+        let state = authorize_by_link(&mut engine);
+        engine
+            .finish_sign_in_at(&format!(
+                "nkuplay://callback?error=access_denied&state={state}"
+            ))
+            .unwrap();
+        assert_eq!(engine.state.account_phase, AccountPhase::SignedOut);
+        assert_eq!(engine.state.account_problem, "没有授权");
+        assert!(fake.calls().is_empty());
+    }
+
+    #[test]
+    fn a_cancelled_authorization_ignores_the_late_callback() {
+        let fake = Arc::new(Fake::default());
+        let mut engine = engine(fake.clone(), Arc::new(Memory::default()));
+        let state = authorize_by_link(&mut engine);
+        engine.cancel_sign_in_at().unwrap();
+        engine
+            .finish_sign_in_at(&format!("nkuplay://callback?code=x&state={state}"))
+            .unwrap();
+        engine.wake();
+        assert_eq!(engine.state.account_phase, AccountPhase::SignedOut);
+        assert!(fake.calls().is_empty());
     }
 }

@@ -2332,6 +2332,10 @@ impl nkuplay_protocol::Commands for NkuplayEngine {
         self.sign_in_at()
     }
 
+    fn finish_sign_in(&mut self, url: String) -> Result<(), CommandError> {
+        self.finish_sign_in_at(&url)
+    }
+
     fn cancel_sign_in(&mut self) -> Result<(), CommandError> {
         self.cancel_sign_in_at()
     }

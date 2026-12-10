@@ -444,7 +444,13 @@ impl NkuplayEngine {
         let s = &self.settings;
         // 填了代理端口走本机代理，没填直连；以后的请求都跟着走。
         nkuplay_net::set_port(Some(s.proxy_port).filter(|port| *port != 0));
-        nkuplay_mpv::set_property("hwdec", if s.hwdec { "auto-safe" } else { "no" });
+        // 安卓的画面经 OpenGL 画（还要叠弹幕），硬解得拷回内存再画。
+        let hardware = if cfg!(target_os = "android") {
+            "mediacodec-copy"
+        } else {
+            "auto-safe"
+        };
+        nkuplay_mpv::set_property("hwdec", if s.hwdec { hardware } else { "no" });
         nkuplay_mpv::set_property(
             "demuxer-max-bytes",
             &format!("{}MiB", s.cache_mb.round() as i64),

@@ -8,6 +8,9 @@
 //! 画面单独走：界面先 [`start_player`]，再把显示视频的表面交给 [`attach_swap_chain_panel`]
 //! （或 [`attach_window`]），每次屏幕刷新调用 [`frame`]。
 
+#[cfg(target_os = "android")]
+mod android;
+
 use nkuplay_core::runtime::{self, Runtime};
 use nkuplay_core::{Dirs, NkuplayEngine};
 use nkuplay_protocol::{Command, CommandError, Effect, MediaSource, Playback, State};
@@ -51,19 +54,20 @@ impl runtime::Listener for Relay {
 }
 
 /// 调用本身就不对，跟命令执行失败（[`Listener::failed`]）不是一回事。
+/// 字段不叫 `message`：Kotlin 的异常自带 `message`，同名会编不过。
 #[derive(Debug, uniffi::Error)]
 pub enum FfiError {
     /// JSON 写的不是一条命令。
-    BadCommand { message: String },
+    BadCommand { reason: String },
     /// 播放内核没能启动，例如找不到 libmpv。
-    PlayerUnavailable { message: String },
+    PlayerUnavailable { reason: String },
 }
 
 impl std::fmt::Display for FfiError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::BadCommand { message } => write!(f, "not a command: {message}"),
-            Self::PlayerUnavailable { message } => write!(f, "no player: {message}"),
+            Self::BadCommand { reason } => write!(f, "not a command: {reason}"),
+            Self::PlayerUnavailable { reason } => write!(f, "no player: {reason}"),
         }
     }
 }
@@ -111,7 +115,7 @@ impl Engine {
     /// 排进一条用 JSON 写的命令，例如 `{"command":"seek","fraction":0.5}`：调试和自动测试用。
     pub fn send_json(&self, json: String) -> Result<(), FfiError> {
         let command = serde_json::from_str(&json).map_err(|error| FfiError::BadCommand {
-            message: error.to_string(),
+            reason: error.to_string(),
         })?;
         self.send(command);
         Ok(())
@@ -148,10 +152,20 @@ pub fn move_data_folder(old: String, new: String) -> String {
         .into_owned()
 }
 
+/// Android：应用的私有文件夹（`Context.filesDir`），mpv 的配置和字体放在它下面。
+/// 在 [`start_player`] 之前调用；别的平台什么也不做。
+#[uniffi::export]
+pub fn set_player_files_dir(path: String) {
+    #[cfg(target_os = "android")]
+    nkuplay_mpv::set_files_dir(PathBuf::from(path));
+    #[cfg(not(target_os = "android"))]
+    let _ = path;
+}
+
 /// 启动播放内核（加载 libmpv）。在挂画面之前调用；已经启动过则什么也不做。
 #[uniffi::export]
 pub fn start_player() -> Result<(), FfiError> {
-    nkuplay_mpv::start().map_err(|message| FfiError::PlayerUnavailable { message })
+    nkuplay_mpv::start().map_err(|reason| FfiError::PlayerUnavailable { reason })
 }
 
 /// 正在用的 libmpv 的版本，例如 `v0.42.0`；没有启动时为空。

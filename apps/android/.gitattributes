@@ -1,0 +1,4 @@
+# gradlew 在 Linux（CI）上跑，换成 CRLF 就跑不起来；gradlew.bat 反过来要 CRLF。
+gradlew text eol=lf
+*.bat text eol=crlf
+*.jar binary

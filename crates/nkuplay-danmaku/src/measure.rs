@@ -23,34 +23,45 @@ pub struct Measure {
 }
 
 /// 弹幕可以选的字体：交给 libass 的名字和 Windows 字体目录里的文件。
-pub const FONTS: [(&str, &str); 4] = [
+#[cfg(not(target_os = "android"))]
+pub const FONTS: &[(&str, &str)] = &[
     ("Microsoft YaHei", "msyh.ttc"),
     ("SimHei", "simhei.ttf"),
     ("DengXian", "Deng.ttf"),
     ("SimSun", "simsun.ttc"),
 ];
 
+/// Android 上先只用系统自带的思源黑体（以后换成安装包里带的思源黑体、思源宋体）。
+#[cfg(target_os = "android")]
+pub const FONTS: &[(&str, &str)] = &[("Noto Sans CJK SC", "/system/fonts/NotoSansCJK-Regular.ttc")];
+
+/// 字体文件在哪：Windows 在字体目录里，Android 写的就是完整路径。
+fn font_path(file: &str) -> Option<std::path::PathBuf> {
+    if cfg!(target_os = "android") {
+        return Some(file.into());
+    }
+    let windows = std::env::var_os("WINDIR")?;
+    Some(std::path::Path::new(&windows).join("Fonts").join(file))
+}
+
 /// 读过的字体，每种在进程里只读一次。
 static LOADED: [OnceLock<Option<Font>>; FONTS.len()] = [const { OnceLock::new() }; FONTS.len()];
 
 impl Measure {
-    /// 用 Windows 自带的微软雅黑量；读不到就估算。字体文件只在第一次调用时读。
+    /// 用默认的字体（Windows 的微软雅黑、Android 的思源黑体）量；读不到就估算。
+    /// 字体文件只在第一次调用时读。
     pub fn system() -> Self {
         Self::for_font(FONTS[0].0)
     }
 
-    /// 用 [`FONTS`] 里名叫 `name` 的字体量；不认识的名字用微软雅黑，读不到就估算。
+    /// 用 [`FONTS`] 里名叫 `name` 的字体量；不认识的名字用默认的，读不到就估算。
     pub fn for_font(name: &str) -> Self {
         let index = FONTS
             .iter()
             .position(|(font, _)| *font == name)
             .unwrap_or(0);
         let font = LOADED[index].get_or_init(|| {
-            let windows = std::env::var_os("WINDIR")?;
-            let path = std::path::Path::new(&windows)
-                .join("Fonts")
-                .join(FONTS[index].1);
-            let data = std::fs::read(path).ok()?;
+            let data = std::fs::read(font_path(FONTS[index].1)?).ok()?;
             // 字体在整个进程里都要用，留着不释放。
             Font::parse(Box::leak(data.into_boxed_slice()))
         });

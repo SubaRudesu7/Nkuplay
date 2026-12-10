@@ -358,6 +358,7 @@ names!(library_sort_name, library_sort_of, LibrarySort { Added => "added", Name 
 names!(font_name, font_of, DanmakuFont { YaHei => "yahei", Hei => "hei", Deng => "deng", Song => "song" });
 
 /// 弹幕字体交给 libass 的名字。
+#[cfg(not(target_os = "android"))]
 pub fn font_family(font: &DanmakuFont) -> &'static str {
     match font {
         DanmakuFont::YaHei => "Microsoft YaHei",
@@ -365,6 +366,12 @@ pub fn font_family(font: &DanmakuFont) -> &'static str {
         DanmakuFont::Deng => "DengXian",
         DanmakuFont::Song => "SimSun",
     }
+}
+
+/// 弹幕字体交给 libass 的名字。Android 上先都用系统的思源黑体（以后换成安装包里带的）。
+#[cfg(target_os = "android")]
+pub fn font_family(_font: &DanmakuFont) -> &'static str {
+    nkuplay_mpv::DANMAKU_FONTS[0].0
 }
 
 fn key_name(action: &KeyAction) -> &'static str {

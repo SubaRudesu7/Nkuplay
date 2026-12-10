@@ -89,7 +89,7 @@ impl Default for Config {
     /// 占上方 85%、行距 0.15 个字号、不合并、不屏蔽。
     fn default() -> Self {
         Self {
-            font: "Microsoft YaHei".into(),
+            font: FONTS[0].0.into(),
             font_size: 34.0,
             outline: 2.0,
             opacity: 0.7,

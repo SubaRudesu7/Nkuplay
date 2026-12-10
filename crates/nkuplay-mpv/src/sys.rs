@@ -1,10 +1,10 @@
-//! Nkuplay 用到的那部分 libmpv C API（`mpv/client.h`、`mpv/render.h`、
-//! `mpv/render_d3d11.h`）。在运行时加载，这样库缺失时只是内核不可用，
-//! 而不会让应用启动不了。
+//! Nkuplay 用到的那部分 libmpv C API（`mpv/client.h`、`mpv/render.h`，以及 Windows 的
+//! `mpv/render_d3d11.h`、Android 的 `mpv/render_gl.h`）。在运行时加载，这样库缺失时
+//! 只是内核不可用，而不会让应用启动不了。
 
 use libloading::Library;
 use std::ffi::{CStr, c_char, c_int, c_void};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// `mpv_handle`。
 pub enum Handle {}
@@ -26,10 +26,23 @@ pub const END_FILE_REASON_ERROR: c_int = 4;
 pub const RENDER_PARAM_INVALID: c_int = 0;
 pub const RENDER_PARAM_API_TYPE: c_int = 1;
 pub const RENDER_PARAM_BLOCK_FOR_TARGET_TIME: c_int = 12;
-pub const RENDER_PARAM_D3D11_INIT_PARAMS: c_int = 21;
-pub const RENDER_PARAM_D3D11_FBO: c_int = 22;
-pub const RENDER_API_TYPE_D3D11: &CStr = c"d3d11";
 pub const RENDER_UPDATE_FRAME: u64 = 1;
+
+#[cfg(windows)]
+pub const RENDER_PARAM_D3D11_INIT_PARAMS: c_int = 21;
+#[cfg(windows)]
+pub const RENDER_PARAM_D3D11_FBO: c_int = 22;
+#[cfg(windows)]
+pub const RENDER_API_TYPE_D3D11: &CStr = c"d3d11";
+
+#[cfg(target_os = "android")]
+pub const RENDER_PARAM_OPENGL_INIT_PARAMS: c_int = 2;
+#[cfg(target_os = "android")]
+pub const RENDER_PARAM_OPENGL_FBO: c_int = 3;
+#[cfg(target_os = "android")]
+pub const RENDER_PARAM_FLIP_Y: c_int = 4;
+#[cfg(target_os = "android")]
+pub const RENDER_API_TYPE_OPENGL: &CStr = c"opengl";
 
 /// `mpv_event`。
 #[repr(C)]
@@ -55,6 +68,7 @@ pub struct RenderParam {
 }
 
 /// `mpv_d3d11_init_params`。
+#[cfg(windows)]
 #[repr(C)]
 pub struct D3d11InitParams {
     /// `ID3D11Device*`；mpv 会自己再持有一个引用。
@@ -62,10 +76,51 @@ pub struct D3d11InitParams {
 }
 
 /// `mpv_d3d11_fbo`。
+#[cfg(windows)]
 #[repr(C)]
 pub struct D3d11Fbo {
     /// `ID3D11Texture2D*`，属于交给 mpv 的那个设备；mpv 不保留引用。
     pub tex: *mut c_void,
+}
+
+/// `mpv_opengl_init_params`。
+#[cfg(target_os = "android")]
+#[repr(C)]
+pub struct OpenglInitParams {
+    /// 按名字找 OpenGL 函数。
+    pub get_proc_address: unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_void,
+    pub get_proc_address_ctx: *mut c_void,
+}
+
+/// `mpv_opengl_fbo`。
+#[cfg(target_os = "android")]
+#[repr(C)]
+pub struct OpenglFbo {
+    /// 帧缓冲对象；0 是窗口本身。
+    pub fbo: c_int,
+    pub w: c_int,
+    pub h: c_int,
+    /// 0 表示不知道。
+    pub internal_format: c_int,
+}
+
+/// 渲染上下文用的那几个函数。可以复制：渲染部分自己留一份，只要库还加载着就能用。
+#[derive(Clone, Copy)]
+pub struct RenderFns {
+    pub create:
+        unsafe extern "C" fn(*mut *mut RenderContext, *mut Handle, *mut RenderParam) -> c_int,
+    pub update: unsafe extern "C" fn(*mut RenderContext) -> u64,
+    pub render: unsafe extern "C" fn(*mut RenderContext, *mut RenderParam) -> c_int,
+    pub report_swap: unsafe extern "C" fn(*mut RenderContext),
+    pub free: unsafe extern "C" fn(*mut RenderContext),
+    pub error_string: unsafe extern "C" fn(c_int) -> *const c_char,
+}
+
+impl RenderFns {
+    /// mpv 对某个错误码的文字说明。
+    pub fn error_text(&self, code: c_int) -> String {
+        error_text(self.error_string, code)
+    }
 }
 
 /// libmpv 的函数，以及承载它们的库。
@@ -81,21 +136,25 @@ pub struct Mpv {
     pub get_property_string: unsafe extern "C" fn(*mut Handle, *const c_char) -> *mut c_char,
     pub free: unsafe extern "C" fn(*mut c_void),
     pub error_string: unsafe extern "C" fn(c_int) -> *const c_char,
-    pub render_context_create:
-        unsafe extern "C" fn(*mut *mut RenderContext, *mut Handle, *mut RenderParam) -> c_int,
-    pub render_context_update: unsafe extern "C" fn(*mut RenderContext) -> u64,
-    pub render_context_render: unsafe extern "C" fn(*mut RenderContext, *mut RenderParam) -> c_int,
-    pub render_context_report_swap: unsafe extern "C" fn(*mut RenderContext),
-    pub render_context_free: unsafe extern "C" fn(*mut RenderContext),
+    pub render: RenderFns,
+    /// 把 Java 虚拟机交给 libmpv 里的 ffmpeg（`av_jni_set_java_vm`），mediacodec 硬解要用；
+    /// 库里没有这个函数时为空。
+    #[cfg(target_os = "android")]
+    pub set_java_vm: Option<unsafe extern "C" fn(*mut c_void, *mut c_void) -> c_int>,
     /// 让上面的函数保持已加载状态。
     _library: Library,
 }
 
+#[cfg(windows)]
 const LIBRARY: &str = "libmpv-2.dll";
+#[cfg(target_os = "android")]
+const LIBRARY: &str = "libmpv.so";
 
 /// 库可能在的位置，按尝试顺序：`NKUPLAY_LIBMPV` 指定的路径、可执行文件旁边
 /// （打包后的应用）、项目的 `third_party/libmpv`（开发构建）。
+#[cfg(windows)]
 fn candidates() -> Vec<PathBuf> {
+    use std::path::Path;
     let mut paths = Vec::new();
     if let Some(path) = std::env::var_os("NKUPLAY_LIBMPV") {
         paths.push(PathBuf::from(path));
@@ -114,13 +173,31 @@ fn candidates() -> Vec<PathBuf> {
     paths
 }
 
+/// Android 上库打包在安装包的原生库目录里，按名字加载，系统自己去那里找。
+#[cfg(target_os = "android")]
+fn candidates() -> Vec<PathBuf> {
+    vec![PathBuf::from(LIBRARY)]
+}
+
+/// 能不能先确认文件在：Windows 按路径找；Android 按名字交给系统，加载了才知道。
+fn present(path: &std::path::Path) -> bool {
+    cfg!(target_os = "android") || path.is_file()
+}
+
+fn error_text(error_string: unsafe extern "C" fn(c_int) -> *const c_char, code: c_int) -> String {
+    // SAFETY: `mpv_error_string` 对任何错误码都返回静态字符串。
+    unsafe { CStr::from_ptr(error_string(code)) }
+        .to_string_lossy()
+        .into_owned()
+}
+
 impl Mpv {
     /// 从第一个找到的位置加载 libmpv。
     pub fn load() -> Result<Self, String> {
         let candidates = candidates();
         let path = candidates
             .iter()
-            .find(|path| path.is_file())
+            .find(|path| present(path))
             .ok_or_else(|| {
                 let tried = candidates
                     .iter()
@@ -151,20 +228,25 @@ impl Mpv {
             get_property_string: symbol!("mpv_get_property_string"),
             free: symbol!("mpv_free"),
             error_string: symbol!("mpv_error_string"),
-            render_context_create: symbol!("mpv_render_context_create"),
-            render_context_update: symbol!("mpv_render_context_update"),
-            render_context_render: symbol!("mpv_render_context_render"),
-            render_context_report_swap: symbol!("mpv_render_context_report_swap"),
-            render_context_free: symbol!("mpv_render_context_free"),
+            render: RenderFns {
+                create: symbol!("mpv_render_context_create"),
+                update: symbol!("mpv_render_context_update"),
+                render: symbol!("mpv_render_context_render"),
+                report_swap: symbol!("mpv_render_context_report_swap"),
+                free: symbol!("mpv_render_context_free"),
+                error_string: symbol!("mpv_error_string"),
+            },
+            #[cfg(target_os = "android")]
+            // SAFETY: 签名同 ffmpeg 的 `int av_jni_set_java_vm(void *vm, void *log_ctx)`。
+            set_java_vm: unsafe { library.get(b"av_jni_set_java_vm\0") }
+                .ok()
+                .map(|symbol| *symbol),
             _library: library,
         })
     }
 
     /// mpv 对某个错误码的文字说明。
     pub fn error_text(&self, code: c_int) -> String {
-        // SAFETY: `mpv_error_string` 对任何错误码都返回静态字符串。
-        unsafe { CStr::from_ptr((self.error_string)(code)) }
-            .to_string_lossy()
-            .into_owned()
+        error_text(self.error_string, code)
     }
 }

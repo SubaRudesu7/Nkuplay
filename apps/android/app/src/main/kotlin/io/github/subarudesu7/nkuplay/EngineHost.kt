@@ -25,8 +25,6 @@ import uniffi.nkuplay_protocol.State
  */
 class EngineHost(cacheDir: String, dataDir: String, private val context: Context) : Listener {
     private val main = Handler(Looper.getMainLooper())
-    // Bangumi 的令牌用 Keystore 加密后存。
-    private val engine = Engine(cacheDir, dataDir, this, KeystoreVault(context))
 
     private val _state = MutableStateFlow<State?>(null)
     /** 最新的状态；引擎交第一次之前为空。 */
@@ -35,6 +33,10 @@ class EngineHost(cacheDir: String, dataDir: String, private val context: Context
     private val _playback = MutableStateFlow<Playback?>(null)
     /** 播放器最后报的状态。 */
     val playback: StateFlow<Playback?> = _playback.asStateFlow()
+
+    // 放在上面几个后面：引擎一创建就在自己的线程上回调，那时它们得已经建好。
+    // Bangumi 的令牌用 Keystore 加密后存。
+    private val engine = Engine(cacheDir, dataDir, this, KeystoreVault(context))
 
     /** 排进一条命令，不等它执行。 */
     fun send(command: Command) = engine.send(command)

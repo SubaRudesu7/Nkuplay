@@ -821,7 +821,11 @@ impl Worker {
                             CString::new(format!("start={:.3}", position_ms as f64 / 1000.0))
                                 .expect("a number has no NUL");
                         // `loadfile <地址> <方式> <位置> <选项>`；位置 -1 是 mpv 0.38 起要求的占位。
+                        // 老版本（安卓用的 media-kit 那份是 2023 年的）没有位置参数，不认就按老写法再试。
                         self.command(&[c"loadfile", &location, c"replace", c"-1", &options])
+                            .or_else(|_| {
+                                self.command(&[c"loadfile", &location, c"replace", &options])
+                            })
                     }
                     None => self.command(&[c"loadfile", &location]),
                 }

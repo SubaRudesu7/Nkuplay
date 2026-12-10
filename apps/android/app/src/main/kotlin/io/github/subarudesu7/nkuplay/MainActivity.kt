@@ -93,18 +93,18 @@ private fun Videos(allowed: Boolean, videos: List<File>, onAllow: () -> Unit, on
                 style = text.copy(color = Color(0xFF005FB8)),
                 modifier = Modifier.clickable(onClick = onAllow).padding(vertical = 12.dp),
             )
-            return
-        }
-        LazyColumn {
-            items(videos) { video ->
-                BasicText(
-                    video.name,
-                    style = text,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onPlay(video) }
-                        .padding(vertical = 12.dp),
-                )
+        } else {
+            LazyColumn {
+                items(videos) { video ->
+                    BasicText(
+                        video.name,
+                        style = text,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onPlay(video) }
+                            .padding(vertical = 12.dp),
+                    )
+                }
             }
         }
     }

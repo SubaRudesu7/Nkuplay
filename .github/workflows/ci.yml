@@ -93,41 +93,41 @@ jobs:
             target/bindings/csharp
 
   android:
-    name: 安卓
+    name: Android
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
 
-      - name: 装 Rust 工具链和安卓的两个目标
+      - name: Install Rust toolchain and Android targets
         run: |
           rustup show active-toolchain || rustup toolchain install
           rustup target add aarch64-linux-android x86_64-linux-android
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: 取缓存的 cargo-ndk
+      - name: Restore cached cargo-ndk
         id: cargo-ndk
         uses: actions/cache@v6
         with:
           path: ~/cargo-ndk
           key: cargo-ndk-${{ env.CARGO_NDK }}-${{ runner.os }}
 
-      - name: 装 cargo-ndk
+      - name: Install cargo-ndk
         if: steps.cargo-ndk.outputs.cache-hit != 'true'
         run: cargo install cargo-ndk --version "$CARGO_NDK" --root ~/cargo-ndk --locked
 
-      - name: 把 cargo-ndk 放进 PATH
+      - name: Add cargo-ndk to PATH
         run: echo "$HOME/cargo-ndk/bin" >> "$GITHUB_PATH"
 
       # 运行器的 SDK 里没有这一版 NDK。编译平台（android-37.1）缺了由 Gradle 自己下。
-      - name: 装 NDK
+      - name: Install NDK
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$ANDROID_NDK_VERSION"
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION" >> "$GITHUB_ENV"
 
       # 只查 arm64 一种：两种 ABI 的代码一样，查的是只在安卓上编的那部分。
-      - name: clippy（安卓）
+      - name: Clippy (Android)
         run: cargo ndk -t arm64-v8a clippy --workspace --all-targets -- -D warnings
 
       - uses: actions/setup-java@v6
@@ -138,6 +138,6 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
 
       # 编前会用 cargo-ndk 编两种 ABI 的引擎、生成 Kotlin 绑定、下 media-kit 的 libmpv。
-      - name: 编安卓调试包
+      - name: Build debug APK
         working-directory: apps/android
         run: ./gradlew :app:assembleDebug --console=plain

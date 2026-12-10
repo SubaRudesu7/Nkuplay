@@ -61,7 +61,7 @@ def main():
     folder = tempfile.mkdtemp(prefix="nkuplay-ffi-smoke-")
     ears = Ears()
     engine = ffi.Engine(
-        os.path.join(folder, "cache"), os.path.join(folder, "data"), ears
+        os.path.join(folder, "cache"), os.path.join(folder, "data"), ears, None
     )
     until(ears.states, lambda s: not s.has_video, "the first state")
 

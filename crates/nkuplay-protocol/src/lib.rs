@@ -48,12 +48,12 @@ pub enum Lang {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
 pub enum Effect {
-    /// 用浏览器打开这个 https 地址。
+    /// 用浏览器打开这个 https 地址（安卓用 Custom Tabs）。
     OpenUrl { url: String },
-    /// 在系统的文件管理器里打开这个文件夹。
+    /// 在系统的文件管理器里打开这个文件夹。安卓不支持，不理。
     RevealFolder { path: String },
     /// 窗口进入（`on` 为真）或退出全屏：打开视频时按“自动全屏”进入，离开播放页时退出。
-    /// 已经是这样了就不用管。
+    /// 已经是这样了就不用管。安卓的播放页本来就是横屏沉浸，不理。
     Fullscreen { on: bool },
 }
 
@@ -112,7 +112,8 @@ pub trait Engine: Commands {
     fn take_effects(&mut self) -> Vec<Effect>;
 }
 
-/// 定义一个“几选一”的枚举，每个选项带英文和简体中文的名字。
+/// 定义一个“几选一”的枚举，每个选项带英文和简体中文的名字。名字经 UniFFI 导出，
+/// 各平台的界面都用它（C# 是扩展方法 `Label(lang)`，Kotlin 是方法 `label(lang)`）。
 macro_rules! choice {
     (
         $(#[$meta:meta])*
@@ -136,15 +137,19 @@ macro_rules! choice {
         impl $name {
             /// 全部选项，按声明的顺序。
             pub const ALL: &'static [Self] = &[$(Self::$variant),*];
+        }
 
+        #[cfg_attr(feature = "ffi", uniffi::export)]
+        impl $name {
             /// 给用户看的名字。
-            pub fn label(self, lang: Lang) -> &'static str {
+            pub fn label(&self, lang: Lang) -> String {
                 match self {
                     $(Self::$variant => match lang {
                         Lang::En => $en,
                         Lang::ZhHans => $zh,
                     },)*
                 }
+                .to_string()
             }
         }
     };
@@ -216,6 +221,27 @@ choice! {
         Friday => ("Fri", "周五"),
         Saturday => ("Sat", "周六"),
         Sunday => ("Sun", "周日"),
+    }
+}
+
+#[cfg_attr(feature = "ffi", uniffi::export)]
+impl Weekday {
+    /// 日期后面的全称：“星期五”。
+    pub fn long_label(&self, lang: Lang) -> String {
+        let (en, zh) = match self {
+            Self::Monday => ("Monday", "星期一"),
+            Self::Tuesday => ("Tuesday", "星期二"),
+            Self::Wednesday => ("Wednesday", "星期三"),
+            Self::Thursday => ("Thursday", "星期四"),
+            Self::Friday => ("Friday", "星期五"),
+            Self::Saturday => ("Saturday", "星期六"),
+            Self::Sunday => ("Sunday", "星期日"),
+        };
+        match lang {
+            Lang::En => en,
+            Lang::ZhHans => zh,
+        }
+        .to_string()
     }
 }
 
@@ -1369,6 +1395,10 @@ commands! {
     /// 用 Bangumi 的 OAuth 登录：打开浏览器授权，授权完自动回来。
     SignIn => fn sign_in();
 
+    /// 浏览器授权完转到了回调地址 `url`（安卓：系统把 `nkuplay://callback?code=…&state=…`
+    /// 交回应用），拿它换令牌。Windows 在本机端口上自己接，用不着。
+    FinishSignIn => fn finish_sign_in(url: String);
+
     /// 不等浏览器授权了。
     CancelSignIn => fn cancel_sign_in();
 
@@ -1555,5 +1585,6 @@ mod tests {
         assert_eq!(Weekday::ALL[0], Weekday::Monday);
         assert_eq!(Appearance::System.label(Lang::ZhHans), "跟随系统");
         assert_eq!(Appearance::System.label(Lang::En), "System");
+        assert_eq!(Weekday::Friday.long_label(Lang::ZhHans), "星期五");
     }
 }

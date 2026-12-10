@@ -29,6 +29,8 @@ const LINES_AFTER: usize = 8;
 const LINES_FOUND: usize = 60;
 /// 合并重复弹幕时，多少秒内算重复。
 const MERGE_WITHIN: f64 = 10.0;
+/// mpv 的路径列表（例如 `glsl-shaders`）用什么分隔：Windows 上是 `;`，别的系统是 `:`。
+const PATH_LIST_SEPARATOR: &str = if cfg!(windows) { ";" } else { ":" };
 
 /// 引擎为播放页记着的东西；换片时清掉。
 #[derive(Default)]
@@ -500,12 +502,11 @@ impl NkuplayEngine {
             .filter(|path| path.extension().is_some_and(|ext| ext == "glsl"))
             .collect();
         files.sort();
-        // mpv 在 Windows 上用 `;` 分隔路径列表。
         files
             .iter()
             .map(|path| path.to_string_lossy().into_owned())
             .collect::<Vec<_>>()
-            .join(";")
+            .join(PATH_LIST_SEPARATOR)
     }
 
     fn danmaku_config(&self) -> DanmakuConfig {

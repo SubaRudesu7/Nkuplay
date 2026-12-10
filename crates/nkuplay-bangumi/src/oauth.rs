@@ -54,12 +54,21 @@ struct TokenBody {
 }
 
 impl App {
-    /// 编译时从环境变量 `BANGUMI_APP_ID`、`BANGUMI_APP_SECRET` 读；没有时为空。
+    /// 编译时从环境变量读；没有时为空。Windows 用 `BANGUMI_APP_ID`、`BANGUMI_APP_SECRET`
+    /// （回调 `http://127.0.0.1:61423/callback`）；安卓是另注册的应用（回调 `nkuplay://callback`），
+    /// 用 `BANGUMI_ANDROID_APP_ID`、`BANGUMI_ANDROID_APP_SECRET`。
     pub fn built_in() -> Option<Self> {
-        Self::from_parts(
+        #[cfg(target_os = "android")]
+        let (id, secret) = (
+            option_env!("BANGUMI_ANDROID_APP_ID"),
+            option_env!("BANGUMI_ANDROID_APP_SECRET"),
+        );
+        #[cfg(not(target_os = "android"))]
+        let (id, secret) = (
             option_env!("BANGUMI_APP_ID"),
             option_env!("BANGUMI_APP_SECRET"),
-        )
+        );
+        Self::from_parts(id, secret)
     }
 
     fn from_parts(id: Option<&str>, secret: Option<&str>) -> Option<Self> {

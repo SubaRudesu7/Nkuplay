@@ -69,6 +69,12 @@ abstract class CargoNdk : DefaultTask() {
     @get:OutputDirectory abstract val outputDir: DirectoryProperty
     @get:Inject abstract val exec: ExecOperations
 
+    init {
+        // 每次都交给 cargo 判断要不要重编：凭证是编译时从环境变量读的，只改了环境变量 Gradle 看不出来，
+        // cargo 看得出来（没变时几秒就过）。
+        outputs.upToDateWhen { false }
+    }
+
     @TaskAction
     fun build() {
         val out = outputDir.get().asFile

@@ -385,6 +385,8 @@ impl Worker {
             option(c"osd-font", &font);
         }
         option(c"terminal", c"no");
+        // 屏上控制条是 Lua 脚本；安卓那份 libmpv 没带 Lua，也就没有这个选项。
+        #[cfg(windows)]
         option(c"osc", c"no");
         option(c"input-default-bindings", c"no");
         option(c"input-vo-keyboard", c"no");

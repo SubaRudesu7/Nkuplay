@@ -1,7 +1,8 @@
 //! Direct3D 11 部分：mpv 渲染所用的设备，以及显示画面的交换链：交给 XAML `SwapChainPanel`
 //! 的合成交换链，或者直接画进一个窗口的交换链。
 
-use std::ffi::c_void;
+use crate::sys::{self, RenderFns};
+use std::ffi::{c_int, c_void};
 use windows::Win32::Foundation::{HMODULE, HWND};
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
 use windows::Win32::Graphics::Direct3D11::{
@@ -121,6 +122,9 @@ impl Surface {
                         None::<&IDXGIOutput>,
                     )
                     .map_err(describe)?,
+                crate::Surface::AndroidWindow(_) => {
+                    return Err("an Android Surface cannot be shown on Windows".into());
+                }
             }
         };
         let mut surface = Self {
@@ -218,6 +222,140 @@ pub fn bind_panel(panel: u64, chain: usize) -> Result<(), String> {
 }
 
 /// 纹理的地址，用于 `mpv_d3d11_fbo`。
-pub fn texture_address(texture: &ID3D11Texture2D) -> *mut c_void {
+fn texture_address(texture: &ID3D11Texture2D) -> *mut c_void {
     texture.as_raw()
+}
+
+/// mpv 的 Direct3D 11 渲染上下文，以及它正在画进的交换链。只在内核线程上用。
+pub struct Renderer {
+    fns: RenderFns,
+    render: *mut sys::RenderContext,
+    device: ID3D11Device,
+    shown: Option<Surface>,
+}
+
+impl Renderer {
+    /// 建设备，给已初始化的 mpv 实例 `handle` 建 Direct3D 11 渲染上下文。
+    pub fn new(fns: RenderFns, handle: *mut sys::Handle) -> Result<Self, String> {
+        let device = create_device()?;
+        let mut init = sys::D3d11InitParams {
+            device: device_address(&device),
+        };
+        let mut params = [
+            sys::RenderParam {
+                kind: sys::RENDER_PARAM_API_TYPE,
+                data: sys::RENDER_API_TYPE_D3D11.as_ptr() as *mut c_void,
+            },
+            sys::RenderParam {
+                kind: sys::RENDER_PARAM_D3D11_INIT_PARAMS,
+                data: (&raw mut init).cast(),
+            },
+            sys::RenderParam {
+                kind: sys::RENDER_PARAM_INVALID,
+                data: std::ptr::null_mut(),
+            },
+        ];
+        let mut render = std::ptr::null_mut();
+        // SAFETY: `params` 以无效项结尾，它指向的所有内容在调用返回前都有效。
+        let code = unsafe { (fns.create)(&mut render, handle, params.as_mut_ptr()) };
+        if code < 0 {
+            return Err(format!(
+                "this libmpv has no Direct3D 11 renderer: {}",
+                fns.error_text(code)
+            ));
+        }
+        Ok(Self {
+            fns,
+            render,
+            device,
+            shown: None,
+        })
+    }
+
+    /// 以后画进 `target`；先放开上一个。交给面板的，返回加过引用的交换链，由界面线程设给面板。
+    pub fn attach(
+        &mut self,
+        target: crate::Surface,
+        width: u32,
+        height: u32,
+        scale: f64,
+    ) -> Result<Option<usize>, String> {
+        self.shown = None;
+        let surface = Surface::attach(&self.device, target, width, height, scale)?;
+        let panel = matches!(target, crate::Surface::SwapChainPanel(_));
+        let chain = panel.then(|| surface.chain_address());
+        self.shown = Some(surface);
+        Ok(chain)
+    }
+
+    /// 跟随表面的新尺寸和显示缩放；返回尺寸是否真的变了。
+    pub fn resize(&mut self, width: u32, height: u32, scale: f64) -> Result<bool, String> {
+        match &mut self.shown {
+            Some(surface) => surface.resize(width, height, scale),
+            None => Ok(false),
+        }
+    }
+
+    pub fn detach(&mut self) {
+        self.shown = None;
+    }
+
+    pub fn is_shown(&self) -> bool {
+        self.shown.is_some()
+    }
+
+    /// mpv 有没有新画面要画。每次帧时钟来都要问一次。
+    pub fn has_new_frame(&self) -> bool {
+        // SAFETY: `render` 在渲染部分的整个生命周期内都有效。
+        unsafe { (self.fns.update)(self.render) & sys::RENDER_UPDATE_FRAME != 0 }
+    }
+
+    /// 把 mpv 当前的画面画进交换链并显示出来。
+    pub fn draw(&mut self) -> Result<(), String> {
+        let Some(surface) = &self.shown else {
+            return Ok(());
+        };
+        let texture = surface.back_buffer()?;
+        let mut target = sys::D3d11Fbo {
+            tex: texture_address(&texture),
+        };
+        // 绝不在渲染调用里等待：这个线程还要应答命令，而且帧时钟已经在安排帧的节奏。
+        let mut block: c_int = 0;
+        let mut params = [
+            sys::RenderParam {
+                kind: sys::RENDER_PARAM_D3D11_FBO,
+                data: (&raw mut target).cast(),
+            },
+            sys::RenderParam {
+                kind: sys::RENDER_PARAM_BLOCK_FOR_TARGET_TIME,
+                data: (&raw mut block).cast(),
+            },
+            sys::RenderParam {
+                kind: sys::RENDER_PARAM_INVALID,
+                data: std::ptr::null_mut(),
+            },
+        ];
+        // SAFETY: `params` 以无效项结尾，纹理属于创建 mpv 时给它的那个设备，
+        // 并且 mpv 不保留对它的引用。
+        let code = unsafe { (self.fns.render)(self.render, params.as_mut_ptr()) };
+        drop(texture);
+        if code < 0 {
+            return Err(format!(
+                "a frame did not render: {}",
+                self.fns.error_text(code)
+            ));
+        }
+        surface.present();
+        // SAFETY: 同上。
+        unsafe { (self.fns.report_swap)(self.render) };
+        Ok(())
+    }
+}
+
+impl Drop for Renderer {
+    fn drop(&mut self) {
+        self.shown = None;
+        // SAFETY: 渲染上下文在它所属的 mpv 实例之前释放（由内核保证），此后不再使用。
+        unsafe { (self.fns.free)(self.render) };
+    }
 }

@@ -1,8 +1,9 @@
 //! libmpv 内核。
 //!
-//! 一个线程独占 mpv 实例、它的渲染上下文、Direct3D 设备，以及当前显示视频的那个表面的
-//! 交换链。别的线程的调用（命令来自引擎，表面来自 UI 线程，帧来自帧时钟）都以消息的形式
-//! 发给这个线程，所以 mpv 和 Direct3D 的东西不会被多个线程共享。
+//! 一个线程独占 mpv 实例和平台的渲染部分（Windows：mpv 的渲染上下文、Direct3D 设备和当前
+//! 表面的交换链；Android：渲染上下文、EGL 上下文和当前 Surface 的窗口表面）。别的线程的调用
+//! （命令来自引擎，表面来自 UI 线程，帧来自帧时钟）都以消息的形式发给这个线程，所以 mpv 和
+//! 图形接口的东西不会被多个线程共享。
 //!
 //! 只有一个 mpv 实例，所以同一时间只播一个视频：最后加载的那个。
 //! 它的画面显示在最后挂上的表面里。
@@ -10,18 +11,20 @@
 //! 弹幕：每次帧时钟来一帧，按平滑后的播放时间算出屏上的弹幕，用 `osd-overlay` 交给 mpv。
 //! 弹幕变了就把当前这一帧视频重画一遍，所以 24 帧的片子上弹幕也按屏幕刷新率滚动。
 
-use crate::d3d::{self, Surface};
+#[cfg(windows)]
+use crate::d3d::{self, Renderer};
+#[cfg(target_os = "android")]
+use crate::gles::Renderer;
 use crate::sys::{self, Mpv};
 use crate::url::to_mpv_location;
 use crate::{Observation, Phase};
 use nkuplay_danmaku::{CANVAS_HEIGHT, Clock, Comment, Config, Layout, Measure, Track};
-use std::ffi::{CStr, CString, c_int, c_void};
+use std::ffi::{CStr, CString, c_int};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
-use windows::Win32::Graphics::Direct3D11::ID3D11Device;
 
 /// 没有请求时，多久读取并上报一次播放器状态。
 const REPORT_EVERY: Duration = Duration::from_millis(100);
@@ -259,12 +262,15 @@ impl MpvKernel {
             scale,
             done,
         });
-        if let (crate::Surface::SwapChainPanel(panel), Ok(Some(chain))) =
-            (target, made.recv_timeout(DETACH_TIMEOUT))
+        let made = made.recv_timeout(DETACH_TIMEOUT);
+        #[cfg(windows)]
+        if let (crate::Surface::SwapChainPanel(panel), Ok(Some(chain))) = (target, made)
             && let Err(reason) = d3d::bind_panel(panel, chain)
         {
             eprintln!("nkuplay-mpv: {reason}");
         }
+        #[cfg(not(windows))]
+        let _ = made;
     }
 
     pub fn resize(&self, width: u32, height: u32, scale: f64) {
@@ -300,13 +306,12 @@ impl MpvKernel {
 }
 
 struct Worker {
+    /// 平台的渲染部分；要在 mpv 实例之前释放，所以放在 `Option` 里，`Drop` 时先取走。
+    renderer: Option<Renderer>,
     mpv: Mpv,
     handle: *mut sys::Handle,
-    render: *mut sys::RenderContext,
-    device: ID3D11Device,
     frame_pending: Arc<AtomicBool>,
     observer: Option<Observer>,
-    shown: Option<Surface>,
     /// 已发出 `loadfile`，mpv 还没有打开文件。
     loading: bool,
     /// mpv 已打开一个文件。
@@ -332,7 +337,12 @@ struct Worker {
 
 impl Worker {
     fn new(mpv: Mpv, frame_pending: Arc<AtomicBool>) -> Result<Self, String> {
-        let device = d3d::create_device()?;
+        // mediacodec 硬解要 Java 虚拟机，要在 mpv 开始解码之前交给它里面的 ffmpeg。
+        #[cfg(target_os = "android")]
+        if let (Some(set_java_vm), Some(vm)) = (mpv.set_java_vm, crate::android::java_vm()) {
+            // SAFETY: `vm` 是 JNI_OnLoad 给的 JavaVM，进程活着就一直有效。
+            unsafe { set_java_vm(vm, std::ptr::null_mut()) };
+        }
         // SAFETY: `mpv_create` 没有前置条件。
         let handle = unsafe { (mpv.create)() };
         if handle.is_null() {
@@ -352,8 +362,28 @@ impl Worker {
         // 画面交给下面的渲染上下文，绝不交给 mpv 自己的窗口；
         // 应用自己画控制栏、自己读按键。
         option(c"vo", c"libmpv");
-        option(c"hwdec", c"auto-safe");
-        option(c"config", c"no");
+        #[cfg(windows)]
+        {
+            option(c"hwdec", c"auto-safe");
+            option(c"config", c"no");
+        }
+        // Android：硬解拷回内存再画（直接交给 Surface 的方式画不了弹幕）；声音走 AudioTrack。
+        // 没有系统字体服务，字体从配置文件夹的 fonts 里找（`android::prepare_fonts`）。
+        #[cfg(target_os = "android")]
+        {
+            option(c"hwdec", c"mediacodec-copy");
+            option(c"ao", c"audiotrack,opensles");
+            match crate::android::config_dir() {
+                Some(dir) => {
+                    option(c"config", c"yes");
+                    option(c"config-dir", &dir);
+                }
+                None => option(c"config", c"no"),
+            }
+            let font = CString::new(crate::android::FONT_FAMILY).expect("no NUL");
+            option(c"sub-font", &font);
+            option(c"osd-font", &font);
+        }
         option(c"terminal", c"no");
         option(c"osc", c"no");
         option(c"input-default-bindings", c"no");
@@ -387,44 +417,21 @@ impl Worker {
             return Err(reason);
         }
 
-        let mut init = sys::D3d11InitParams {
-            device: d3d::device_address(&device),
+        let renderer = match Renderer::new(mpv.render, handle) {
+            Ok(renderer) => renderer,
+            Err(reason) => {
+                // SAFETY: `handle` 仍存活，此后不再使用。
+                unsafe { (mpv.terminate_destroy)(handle) };
+                return Err(reason);
+            }
         };
-        let mut params = [
-            sys::RenderParam {
-                kind: sys::RENDER_PARAM_API_TYPE,
-                data: sys::RENDER_API_TYPE_D3D11.as_ptr() as *mut c_void,
-            },
-            sys::RenderParam {
-                kind: sys::RENDER_PARAM_D3D11_INIT_PARAMS,
-                data: (&raw mut init).cast(),
-            },
-            sys::RenderParam {
-                kind: sys::RENDER_PARAM_INVALID,
-                data: std::ptr::null_mut(),
-            },
-        ];
-        let mut render = std::ptr::null_mut();
-        // SAFETY: `params` 以无效项结尾，它指向的所有内容在调用返回前都有效。
-        let code = unsafe { (mpv.render_context_create)(&mut render, handle, params.as_mut_ptr()) };
-        if code < 0 {
-            let reason = format!(
-                "this libmpv has no Direct3D 11 renderer: {}",
-                mpv.error_text(code)
-            );
-            // SAFETY: 同上。
-            unsafe { (mpv.terminate_destroy)(handle) };
-            return Err(reason);
-        }
 
         Ok(Self {
+            renderer: Some(renderer),
             mpv,
             handle,
-            render,
-            device,
             frame_pending,
             observer: None,
-            shown: None,
             loading: false,
             loaded: false,
             error: None,
@@ -446,7 +453,9 @@ impl Worker {
             match inbox.recv_timeout(REPORT_EVERY) {
                 Ok(Message::Shutdown(finished)) => {
                     self.danmaku = None;
-                    self.shown = None;
+                    if let Some(renderer) = &mut self.renderer {
+                        renderer.detach();
+                    }
                     let _ = self.command(&[c"stop"]);
                     return Some(finished);
                 }
@@ -481,13 +490,14 @@ impl Worker {
                 scale,
                 done,
             } => {
-                // 先放开上一个表面的交换链，再创建这一个。
-                self.shown = None;
-                match Surface::attach(&self.device, target, width, height, scale) {
-                    Ok(surface) => {
-                        let panel = matches!(target, crate::Surface::SwapChainPanel(_));
-                        let _ = done.send(panel.then(|| surface.chain_address()));
-                        self.shown = Some(surface);
+                // 渲染部分先放开上一个表面，再挂这一个。
+                let Some(renderer) = &mut self.renderer else {
+                    let _ = done.send(None);
+                    return;
+                };
+                match renderer.attach(target, width, height, scale) {
+                    Ok(chain) => {
+                        let _ = done.send(chain);
                         self.canvas = (width, height);
                         self.redraw = true;
                     }
@@ -502,16 +512,20 @@ impl Worker {
                 height,
                 scale,
             } => {
-                if let Some(surface) = &mut self.shown {
+                if let Some(renderer) = &mut self.renderer
+                    && renderer.is_shown()
+                {
                     self.canvas = (width, height);
-                    match surface.resize(width, height, scale) {
+                    match renderer.resize(width, height, scale) {
                         Ok(changed) => self.redraw |= changed,
                         Err(reason) => eprintln!("nkuplay-mpv: {reason}"),
                     }
                 }
             }
             Message::Detach { done } => {
-                self.shown = None;
+                if let Some(renderer) = &mut self.renderer {
+                    renderer.detach();
+                }
                 let _ = done.send(());
             }
             Message::Frame => {
@@ -577,7 +591,7 @@ impl Worker {
 
     /// 按现在的播放时间更新屏上的弹幕；变了就让这一帧重画。
     fn update_danmaku(&mut self) {
-        let showing = self.danmaku_visible && self.loaded && self.shown.is_some();
+        let showing = self.danmaku_visible && self.loaded && self.is_shown();
         let (width, height) = self.canvas;
         if self.danmaku.is_none() || !showing || width == 0 || height == 0 {
             self.clear_danmaku_overlay();
@@ -765,57 +779,26 @@ impl Worker {
         self.redraw = true;
     }
 
+    /// 有没有挂着显示视频的表面。
+    fn is_shown(&self) -> bool {
+        self.renderer.as_ref().is_some_and(Renderer::is_shown)
+    }
+
     /// 有新画面或表面需要重画时，把 mpv 当前的画面画进正在显示的视图。
     fn draw(&mut self) {
-        let Some(surface) = &self.shown else {
+        let Some(renderer) = &mut self.renderer else {
             return;
         };
-        // SAFETY: `render` 在 worker 的整个生命周期内都有效。
-        let update = unsafe { (self.mpv.render_context_update)(self.render) };
-        if update & sys::RENDER_UPDATE_FRAME == 0 && !self.redraw {
+        if !renderer.is_shown() {
             return;
         }
-        let texture = match surface.back_buffer() {
-            Ok(texture) => texture,
-            Err(reason) => {
-                eprintln!("nkuplay-mpv: {reason}");
-                return;
-            }
-        };
-        let mut target = sys::D3d11Fbo {
-            tex: d3d::texture_address(&texture),
-        };
-        // 绝不在渲染调用里等待：这个线程还要应答命令，而且帧时钟已经在安排帧的节奏。
-        let mut block: c_int = 0;
-        let mut params = [
-            sys::RenderParam {
-                kind: sys::RENDER_PARAM_D3D11_FBO,
-                data: (&raw mut target).cast(),
-            },
-            sys::RenderParam {
-                kind: sys::RENDER_PARAM_BLOCK_FOR_TARGET_TIME,
-                data: (&raw mut block).cast(),
-            },
-            sys::RenderParam {
-                kind: sys::RENDER_PARAM_INVALID,
-                data: std::ptr::null_mut(),
-            },
-        ];
-        // SAFETY: `params` 以无效项结尾，纹理属于创建 mpv 时给它的那个设备，
-        // 并且 mpv 不保留对它的引用。
-        let code = unsafe { (self.mpv.render_context_render)(self.render, params.as_mut_ptr()) };
-        drop(texture);
-        if code < 0 {
-            eprintln!(
-                "nkuplay-mpv: a frame did not render: {}",
-                self.mpv.error_text(code)
-            );
+        if !renderer.has_new_frame() && !self.redraw {
             return;
         }
-        surface.present();
-        // SAFETY: 同上。
-        unsafe { (self.mpv.render_context_report_swap)(self.render) };
-        self.redraw = false;
+        match renderer.draw() {
+            Ok(()) => self.redraw = false,
+            Err(reason) => eprintln!("nkuplay-mpv: {reason}"),
+        }
     }
 
     fn execute(&mut self, op: Op) -> Result<(), String> {
@@ -1061,11 +1044,9 @@ impl Worker {
 
 impl Drop for Worker {
     fn drop(&mut self) {
-        self.shown = None;
-        // SAFETY: 渲染上下文先于它所属的实例释放，此后两者都不再使用。
-        unsafe {
-            (self.mpv.render_context_free)(self.render);
-            (self.mpv.terminate_destroy)(self.handle);
-        }
+        // 渲染部分（连同 mpv 的渲染上下文）先于它所属的实例释放。
+        drop(self.renderer.take());
+        // SAFETY: 此后实例不再使用。
+        unsafe { (self.mpv.terminate_destroy)(self.handle) };
     }
 }

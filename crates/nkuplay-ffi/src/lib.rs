@@ -8,6 +8,9 @@
 //! 画面单独走：界面先 [`start_player`]，再把显示视频的表面交给 [`attach_swap_chain_panel`]
 //! （或 [`attach_window`]），每次屏幕刷新调用 [`frame`]。
 
+#[cfg(target_os = "android")]
+mod android;
+
 use nkuplay_core::runtime::{self, Runtime};
 use nkuplay_core::{Dirs, NkuplayEngine};
 use nkuplay_protocol::{Command, CommandError, Effect, MediaSource, Playback, State};
@@ -146,6 +149,16 @@ pub fn move_data_folder(old: String, new: String) -> String {
     nkuplay_core::move_data(&PathBuf::from(old), &PathBuf::from(new))
         .to_string_lossy()
         .into_owned()
+}
+
+/// Android：应用的私有文件夹（`Context.filesDir`），mpv 的配置和字体放在它下面。
+/// 在 [`start_player`] 之前调用；别的平台什么也不做。
+#[uniffi::export]
+pub fn set_player_files_dir(path: String) {
+    #[cfg(target_os = "android")]
+    nkuplay_mpv::set_files_dir(PathBuf::from(path));
+    #[cfg(not(target_os = "android"))]
+    let _ = path;
 }
 
 /// 启动播放内核（加载 libmpv）。在挂画面之前调用；已经启动过则什么也不做。

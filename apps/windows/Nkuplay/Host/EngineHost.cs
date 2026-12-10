@@ -28,9 +28,12 @@ internal sealed class EngineHost : Listener, IDisposable
     public EngineHost(DispatcherQueue ui)
     {
         this.ui = ui;
-        // 和以前 Bern 版用的是同一个文件夹，媒体库、进度和设置都接着用。
+        // 数据文件夹和安卓包名一致；以前（Bern 版起）叫 com.example.nkuplay，
+        // 启动时整个搬过来，搬不动这次先接着用旧的。
         var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        var data = Path.Combine(local, "com.example.nkuplay");
+        var data = NkuplayFfiMethods.MoveDataFolder(
+            Path.Combine(local, "com.example.nkuplay"),
+            Path.Combine(local, "io.github.subarudesu7.nkuplay"));
         engine = new uniffi.nkuplay_ffi.Engine(Path.Combine(data, "Cache"), data, this);
     }
 

@@ -8,6 +8,7 @@ mod files;
 mod home;
 mod library;
 mod library_page;
+mod moving;
 mod naming;
 mod network;
 mod picture;
@@ -19,6 +20,8 @@ mod settings;
 mod shin;
 pub mod shortcut;
 mod tmdb;
+
+pub use moving::move_data;
 
 use chrono::Datelike;
 use danmaku::{Loader, Outcome};
@@ -532,9 +535,20 @@ impl NkuplayEngine {
         today: Today,
         run: fn(Job),
     ) -> Self {
-        let library = store.load();
+        let mut library = store.load();
         let settings_folder = store.folder().cloned();
-        let settings = settings::load(settings_folder.as_ref());
+        let mut settings = settings::load(settings_folder.as_ref());
+        // 数据文件夹搬过家：背景图副本和继续观看的画面改到现在的文件夹里。
+        if let Some(folder) = &settings_folder
+            && moving::rehome_background(&mut settings, &folder.join(player::BACKGROUNDS))
+        {
+            settings::save(settings_folder.as_ref(), &settings);
+        }
+        if let Some(shots) = &sources.shots
+            && moving::rehome_shots(&mut library, shots)
+        {
+            store.save(&library);
+        }
         let account = account::Account::new(
             Arc::new(account::Live::built_in()),
             None,
@@ -3506,6 +3520,54 @@ mod tests {
         // 不是图片的不收。
         let video = Video::named("background-not.mkv");
         assert!(engine.set_background(video.source()).is_err());
+    }
+
+    #[test]
+    fn after_the_data_folder_moves_the_background_and_shots_are_found_again() {
+        let data = Scratch::named("moved-data");
+        let old = data
+            .0
+            .with_file_name(format!("nkuplay-core-{}-moved-old", std::process::id()));
+        let backgrounds = data.0.join("backgrounds");
+        let shots = data.0.join("Cache").join("shots");
+        std::fs::create_dir_all(&backgrounds).unwrap();
+        std::fs::create_dir_all(&shots).unwrap();
+        std::fs::write(backgrounds.join("1.jpg"), b"jpg").unwrap();
+        std::fs::write(shots.join("a.jpg"), b"jpg").unwrap();
+        // 存下的还是搬家前的路径。
+        let stale_background = old.join("backgrounds").join("1.jpg");
+        std::fs::write(
+            data.0.join("settings.json"),
+            serde_json::json!({ "background": stale_background }).to_string(),
+        )
+        .unwrap();
+        let store = library::Store::new(Some(data.0.clone()));
+        let mut stored = library::Library::default();
+        stored.opened("file:///a.mkv", "a.mkv");
+        stored.recents[0].shot = Some(old.join("Cache").join("shots").join("a.jpg"));
+        store.save(&stored);
+
+        let engine = NkuplayEngine::new(
+            None,
+            Sources {
+                shots: Some(shots.clone()),
+                ..no_sources()
+            },
+            library::Store::new(Some(data.0.clone())),
+            today(),
+            at_once,
+        );
+        assert_eq!(
+            engine.state.background,
+            file_url(&backgrounds.join("1.jpg"))
+        );
+        assert_eq!(engine.library.recents[0].shot, Some(shots.join("a.jpg")));
+        // 改过的存了回去，下次启动不用再找。
+        assert_eq!(
+            Path::new(&settings::load(Some(&data.0)).background),
+            backgrounds.join("1.jpg")
+        );
+        assert_eq!(store.load().recents[0].shot, Some(shots.join("a.jpg")));
     }
 
     /// 详情来自假弹弹play、剧照来自假 TMDB 的引擎。

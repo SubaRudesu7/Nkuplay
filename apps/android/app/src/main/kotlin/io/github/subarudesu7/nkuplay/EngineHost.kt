@@ -1,11 +1,13 @@
 package io.github.subarudesu7.nkuplay
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import androidx.browser.customtabs.CustomTabsIntent
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -50,12 +52,22 @@ class EngineHost(cacheDir: String, dataDir: String, private val context: Context
     override fun effect(effect: Effect) {
         main.post {
             when (effect) {
-                is Effect.OpenUrl -> context.startActivity(
-                    Intent(Intent.ACTION_VIEW, Uri.parse(effect.url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                )
-                // 安卓没有文件管理器可开；播放页本来就全屏。
+                is Effect.OpenUrl -> openUrl(effect.url)
+                // 不支持在文件管理器里打开文件夹；全屏就是播放页的横屏沉浸，播放页自己管。
                 is Effect.RevealFolder, is Effect.Fullscreen -> Unit
             }
+        }
+    }
+
+    /** 用 Custom Tabs 打开网页；没有支持它的浏览器时 Custom Tabs 自己退回普通浏览器。 */
+    private fun openUrl(url: String) {
+        val tab = CustomTabsIntent.Builder().setShowTitle(true).build()
+        // 从 Application 打开，要新开任务。
+        tab.intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            tab.launchUrl(context, Uri.parse(url))
+        } catch (error: ActivityNotFoundException) {
+            Log.w("Nkuplay", "没有能打开网页的应用：$url", error)
         }
     }
 

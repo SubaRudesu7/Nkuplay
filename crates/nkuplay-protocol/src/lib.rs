@@ -48,12 +48,12 @@ pub enum Lang {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Enum))]
 pub enum Effect {
-    /// 用浏览器打开这个 https 地址。
+    /// 用浏览器打开这个 https 地址（安卓用 Custom Tabs）。
     OpenUrl { url: String },
-    /// 在系统的文件管理器里打开这个文件夹。
+    /// 在系统的文件管理器里打开这个文件夹。安卓不支持，不理。
     RevealFolder { path: String },
     /// 窗口进入（`on` 为真）或退出全屏：打开视频时按“自动全屏”进入，离开播放页时退出。
-    /// 已经是这样了就不用管。
+    /// 已经是这样了就不用管。安卓的播放页本来就是横屏沉浸，不理。
     Fullscreen { on: bool },
 }
 

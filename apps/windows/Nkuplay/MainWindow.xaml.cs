@@ -97,7 +97,7 @@ public sealed partial class MainWindow : Window
         catch (FfiException.PlayerUnavailable error)
         {
             // 没有 libmpv 时照常启动，只是播不了。
-            Debug.WriteLine($"Nkuplay: {error.message}");
+            Debug.WriteLine($"Nkuplay: {error.reason}");
         }
 
         engine = new EngineHost(DispatcherQueue);

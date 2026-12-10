@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// 背景图副本放在数据文件夹的这个子文件夹里。
-const BACKGROUNDS: &str = "backgrounds";
+pub(crate) const BACKGROUNDS: &str = "backgrounds";
 /// 能当背景的图片。
 const BACKGROUND_TYPES: [&str; 5] = ["jpg", "jpeg", "png", "bmp", "webp"];
 

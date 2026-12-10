@@ -138,6 +138,16 @@ pub fn file_source(path: String) -> MediaSource {
     MediaSource::file(path)
 }
 
+/// 数据文件夹从 `old` 搬到 `new`，在创建 [`Engine`] 之前调用，返回这次该用的文件夹：
+/// `new` 已经在就用它（`old` 不动）；只有 `old` 在就整个改名过去，搬不动（文件被占）
+/// 这次接着用 `old`、下次再试；都不在用 `new`。
+#[uniffi::export]
+pub fn move_data_folder(old: String, new: String) -> String {
+    nkuplay_core::move_data(&PathBuf::from(old), &PathBuf::from(new))
+        .to_string_lossy()
+        .into_owned()
+}
+
 /// 启动播放内核（加载 libmpv）。在挂画面之前调用；已经启动过则什么也不做。
 #[uniffi::export]
 pub fn start_player() -> Result<(), FfiError> {

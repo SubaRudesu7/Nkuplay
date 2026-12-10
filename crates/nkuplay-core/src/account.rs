@@ -29,7 +29,7 @@ use std::time::{Duration, Instant};
 /// Windows 上 OAuth 回调的端口：在 bgm.tv/dev/app 注册应用时，回调地址填 [`redirect`] 给出的这个。
 pub(crate) const REDIRECT_PORT: u16 = 61423;
 /// 安卓上 OAuth 的回调地址：浏览器转到它时，系统按清单里登记的把它交回应用。
-/// bgm.tv/dev/app 的应用设置里也要加上这个地址。
+/// 安卓在 bgm.tv/dev/app 另注册了一个应用，回调地址填的是这个（凭证见 `App::built_in`）。
 const CALLBACK_LINK: &str = "nkuplay://callback";
 /// 授权完是不是由系统把回调地址交回应用、界面再发 `FinishSignIn`（安卓），
 /// 而不是在本机端口上自己接（Windows）。

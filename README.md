@@ -79,6 +79,7 @@ target\windows\Release\Nkuplay.exe
 |---|---|
 | `DANDANPLAY_APP_ID`、`DANDANPLAY_APP_SECRET` | 弹弹play：识别剧集、弹幕、番剧资料 |
 | `BANGUMI_APP_ID`、`BANGUMI_APP_SECRET` | Bangumi 浏览器授权登录（令牌登录不需要） |
+| `BANGUMI_ANDROID_APP_ID`、`BANGUMI_ANDROID_APP_SECRET` | 安卓版的 Bangumi 浏览器授权登录（另注册的应用，回调 `nkuplay://callback`） |
 | `NKUPLAY_TMDB_KEY` | TMDB 剧照 |
 
 测试：

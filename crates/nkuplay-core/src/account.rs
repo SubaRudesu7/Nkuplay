@@ -50,6 +50,33 @@ pub(crate) trait Vault: Send + Sync {
     fn clear(&self);
 }
 
+/// 平台自己存令牌的地方（安卓用 Keystore 加密后存）。存取的是一段文字，引擎自己转成令牌。
+pub trait TokenStore: Send + Sync {
+    /// 存着的那段文字；没有时为空。
+    fn load(&self) -> Option<String>;
+    fn save(&self, text: String);
+    fn clear(&self);
+}
+
+/// 把平台的 [`TokenStore`] 当作 [`Vault`] 用：令牌存成 JSON。
+pub(crate) struct Stored(pub(crate) Arc<dyn TokenStore>);
+
+impl Vault for Stored {
+    fn load(&self) -> Option<Token> {
+        serde_json::from_str(&self.0.load()?).ok()
+    }
+
+    fn save(&self, token: &Token) {
+        if let Ok(text) = serde_json::to_string(token) {
+            self.0.save(text);
+        }
+    }
+
+    fn clear(&self) {
+        self.0.clear();
+    }
+}
+
 /// Windows 的凭据管理器。
 #[cfg(windows)]
 pub(crate) struct Keyring;
@@ -1213,6 +1240,39 @@ mod tests {
         fn clear(&self) {
             *self.0.lock().unwrap() = None;
         }
+    }
+
+    /// 平台存的一段文字（安卓的 Keystore 那样）。
+    #[derive(Default)]
+    struct Text(Mutex<Option<String>>);
+
+    impl TokenStore for Text {
+        fn load(&self) -> Option<String> {
+            self.0.lock().unwrap().clone()
+        }
+
+        fn save(&self, text: String) {
+            *self.0.lock().unwrap() = Some(text);
+        }
+
+        fn clear(&self) {
+            *self.0.lock().unwrap() = None;
+        }
+    }
+
+    #[test]
+    fn a_platform_store_keeps_the_token_as_text() {
+        let text = Arc::new(Text::default());
+        let stored = Stored(text.clone());
+        assert!(stored.load().is_none());
+        stored.save(&Token::personal("abc"));
+        assert!(text.load().unwrap().contains("abc"));
+        assert_eq!(stored.load().unwrap().access, "abc");
+        // 存的不是令牌（例如坏了）时当作没有。
+        text.save("not json".into());
+        assert!(stored.load().is_none());
+        stored.clear();
+        assert!(text.load().is_none());
     }
 
     fn url(number: u32) -> String {

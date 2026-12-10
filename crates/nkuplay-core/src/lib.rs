@@ -21,6 +21,7 @@ mod shin;
 pub mod shortcut;
 mod tmdb;
 
+pub use account::TokenStore;
 pub use moving::move_data;
 
 use chrono::Datelike;
@@ -432,6 +433,15 @@ impl NkuplayEngine {
             engine.publish_account();
         }
         engine
+    }
+
+    /// Bangumi 的令牌改存在平台给的 `store` 里（替掉 Windows 的凭据管理器），并读出里面的令牌。
+    /// 创建引擎后马上调用。
+    pub fn store_tokens_in(&mut self, store: Arc<dyn TokenStore>) {
+        self.account.use_vault(Some(
+            Arc::new(account::Stored(store)) as Arc<dyn account::Vault>
+        ));
+        self.publish_account();
     }
 
     /// 后台的事做完、结果放进收件箱时调用 `wake`；宿主收到后在引擎线程上调用

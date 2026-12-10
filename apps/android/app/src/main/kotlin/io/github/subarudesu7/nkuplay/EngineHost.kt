@@ -23,7 +23,8 @@ import uniffi.nkuplay_protocol.State
  */
 class EngineHost(cacheDir: String, dataDir: String, private val context: Context) : Listener {
     private val main = Handler(Looper.getMainLooper())
-    private val engine = Engine(cacheDir, dataDir, this)
+    // Bangumi 的令牌用 Keystore 加密后存。
+    private val engine = Engine(cacheDir, dataDir, this, KeystoreVault(context))
 
     private val _state = MutableStateFlow<State?>(null)
     /** 最新的状态；引擎交第一次之前为空。 */

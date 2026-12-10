@@ -32,6 +32,33 @@ pub trait Listener: Send + Sync {
     fn failed(&self, command: Command, error: CommandError);
 }
 
+/// 平台存 Bangumi 令牌的地方（安卓：Android Keystore 加密后存）。引擎存取的是一段文字。
+/// 在引擎线程上调用。
+#[uniffi::export(with_foreign)]
+pub trait TokenVault: Send + Sync {
+    /// 存着的那段文字；没有时为空。
+    fn load(&self) -> Option<String>;
+    fn save(&self, text: String);
+    fn clear(&self);
+}
+
+/// 把界面的 [`TokenVault`] 交给引擎用。
+struct Vault(Arc<dyn TokenVault>);
+
+impl nkuplay_core::TokenStore for Vault {
+    fn load(&self) -> Option<String> {
+        self.0.load()
+    }
+
+    fn save(&self, text: String) {
+        self.0.save(text);
+    }
+
+    fn clear(&self) {
+        self.0.clear();
+    }
+}
+
 /// 把运行时的回调转给界面的 [`Listener`]。
 struct Relay(Arc<dyn Listener>);
 
@@ -84,17 +111,28 @@ pub struct Engine {
 impl Engine {
     /// 创建引擎并开始运行。`cache_dir` 放删了能重新取的东西（弹幕、剧照……），
     /// `data_dir` 放媒体库、观看进度和设置；为空时对应的东西不存。
+    /// Bangumi 的令牌存在 `token_vault` 里；为空时用系统自带的（Windows 的凭据管理器，别的平台不存）。
     #[uniffi::constructor]
     pub fn new(
         cache_dir: Option<String>,
         data_dir: Option<String>,
         listener: Arc<dyn Listener>,
+        token_vault: Option<Arc<dyn TokenVault>>,
     ) -> Arc<Self> {
         let dirs = Dirs {
             cache: cache_dir.map(PathBuf::from),
             data: data_dir.map(PathBuf::from),
         };
-        let runtime = Runtime::start(move || NkuplayEngine::built_in(dirs), Relay(listener));
+        let runtime = Runtime::start(
+            move || {
+                let mut engine = NkuplayEngine::built_in(dirs);
+                if let Some(vault) = token_vault {
+                    engine.store_tokens_in(Arc::new(Vault(vault)));
+                }
+                engine
+            },
+            Relay(listener),
+        );
         Arc::new(Self {
             runtime: Mutex::new(Some(runtime)),
         })
@@ -255,6 +293,7 @@ mod tests {
             None,
             None,
             Arc::new(Ears(Mutex::new(states), Mutex::new(failures))),
+            None,
         );
         until(&heard, |_| true);
         engine.send(Command::SetVolume { volume: 0.25 });

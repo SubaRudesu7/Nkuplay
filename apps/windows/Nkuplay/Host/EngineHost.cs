@@ -34,7 +34,8 @@ internal sealed class EngineHost : Listener, IDisposable
         var data = NkuplayFfiMethods.MoveDataFolder(
             Path.Combine(local, "com.example.nkuplay"),
             Path.Combine(local, "io.github.subarudesu7.nkuplay"));
-        engine = new uniffi.nkuplay_ffi.Engine(Path.Combine(data, "Cache"), data, this);
+        // 令牌用 Windows 的凭据管理器（引擎自带），不另给存的地方。
+        engine = new uniffi.nkuplay_ffi.Engine(Path.Combine(data, "Cache"), data, this, null);
     }
 
     /// <summary>排进一条命令，不等它执行。</summary>

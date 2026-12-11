@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,9 +44,9 @@ class PlayerActivity : ComponentActivity() {
         immerse()
         // 播放时不熄屏。
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // 给了路径就打开它（以后“用 Nkuplay 打开”用）；没给时视频已经由主界面打开了。
         if (savedInstanceState == null) {
-            val path = intent.getStringExtra(EXTRA_PATH) ?: return finish()
-            engine.send(Command.OpenFile(fileSource(path)))
+            intent.getStringExtra(EXTRA_PATH)?.let { engine.send(Command.OpenFile(fileSource(it))) }
         }
         setContent { Player(engine) }
     }
@@ -76,6 +77,12 @@ class PlayerActivity : ComponentActivity() {
     companion object {
         private const val EXTRA_PATH = "path"
 
+        /** 进播放页，放引擎已经打开的视频。 */
+        fun open(activity: Activity) {
+            activity.startActivity(Intent(activity, PlayerActivity::class.java))
+        }
+
+        /** 进播放页，打开 [path] 这个文件。 */
         fun open(activity: Activity, path: String) {
             activity.startActivity(Intent(activity, PlayerActivity::class.java).putExtra(EXTRA_PATH, path))
         }
@@ -85,6 +92,10 @@ class PlayerActivity : ComponentActivity() {
 @Composable
 private fun Player(engine: EngineHost) {
     val state by engine.state.collectAsStateWithLifecycle()
+    // 播放页里换集也算一次打开：记下来，回到主界面时不再进一次播放页。
+    LaunchedEffect(state?.opened) {
+        state?.let { engine.shownOpened = maxOf(engine.shownOpened, it.opened) }
+    }
     Box(
         Modifier
             .fillMaxSize()

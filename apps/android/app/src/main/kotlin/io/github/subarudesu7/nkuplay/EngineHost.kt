@@ -38,6 +38,13 @@ class EngineHost(cacheDir: String, dataDir: String, private val context: Context
     // Bangumi 的令牌用 Keystore 加密后存。
     private val engine = Engine(cacheDir, dataDir, this, KeystoreVault(context))
 
+    /**
+     * 已经进过播放页的那次打开（`State.opened`）。主界面看到比它新的打开就进播放页；
+     * 播放页里换集也会加，播放页自己跟着记，回到主界面时不会再进一次。
+     */
+    @Volatile
+    var shownOpened: Long = 0
+
     /** 排进一条命令，不等它执行。 */
     fun send(command: Command) = engine.send(command)
 

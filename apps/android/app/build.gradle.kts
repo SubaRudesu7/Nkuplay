@@ -238,6 +238,9 @@ dependencies {
     // 打开网页（Bangumi 授权页等）用 Custom Tabs。
     implementation("androidx.browser:browser:1.10.0")
     implementation("androidx.core:core-ktx:1.19.1")
+    // 玻璃的背后模糊（基于 RenderEffect）。
+    implementation("dev.chrisbanes.haze:haze:2.2.0")
+    implementation("dev.chrisbanes.haze:haze-blur:2.2.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     // UniFFI 生成的 Kotlin 绑定用 JNA 调 Rust 库。

@@ -28,6 +28,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.subarudesu7.nkuplay.player.PlayerActivity
+import io.github.subarudesu7.nkuplay.ui.DesignActivity
 import java.io.File
 
 /**
@@ -47,6 +48,7 @@ class MainActivity : ComponentActivity() {
                 videos = videos,
                 onAllow = ::askForFiles,
                 onPlay = { PlayerActivity.open(this, it.path) },
+                onDesign = { DesignActivity.open(this) },
             )
         }
     }
@@ -78,7 +80,13 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun Videos(allowed: Boolean, videos: List<File>, onAllow: () -> Unit, onPlay: (File) -> Unit) {
+private fun Videos(
+    allowed: Boolean,
+    videos: List<File>,
+    onAllow: () -> Unit,
+    onPlay: (File) -> Unit,
+    onDesign: () -> Unit,
+) {
     val text = TextStyle(color = Color(0xFF1B1B1B), fontSize = 15.sp)
     Column(
         Modifier
@@ -87,6 +95,11 @@ private fun Videos(allowed: Boolean, videos: List<File>, onAllow: () -> Unit, on
             .safeDrawingPadding()
             .padding(16.dp),
     ) {
+        BasicText(
+            "零件",
+            style = text.copy(color = Color(0xFF005FB8)),
+            modifier = Modifier.clickable(onClick = onDesign).padding(vertical = 12.dp),
+        )
         if (!allowed) {
             BasicText(
                 "允许访问所有文件",

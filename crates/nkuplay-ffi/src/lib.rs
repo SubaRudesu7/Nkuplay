@@ -248,6 +248,13 @@ pub fn detach_video() {
     nkuplay_mpv::detach();
 }
 
+/// 打开（`shown` 为真）或关掉视频轨。安卓切到后台时没有显示画面的表面，mpv 会一直等着画，
+/// 就先关掉视频轨只放声音，回到前台再打开。
+#[uniffi::export]
+pub fn show_video_track(shown: bool) {
+    nkuplay_mpv::set_property("vid", if shown { "auto" } else { "no" });
+}
+
 /// 屏幕要刷新了（XAML 的 `CompositionTarget.Rendering` 等帧时钟每帧调一次）。
 #[uniffi::export]
 pub fn frame() {

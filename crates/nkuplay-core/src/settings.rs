@@ -368,10 +368,13 @@ pub fn font_family(font: &DanmakuFont) -> &'static str {
     }
 }
 
-/// 弹幕字体交给 libass 的名字。Android 上先都用系统的思源黑体（以后换成安装包里带的）。
+/// 弹幕字体交给 libass 的名字。Android 只有系统的思源黑体和思源宋体：宋体用思源宋体，别的都用思源黑体。
 #[cfg(target_os = "android")]
-pub fn font_family(_font: &DanmakuFont) -> &'static str {
-    nkuplay_mpv::DANMAKU_FONTS[0].0
+pub fn font_family(font: &DanmakuFont) -> &'static str {
+    match font {
+        DanmakuFont::Song => nkuplay_mpv::DANMAKU_FONTS[1].0,
+        _ => nkuplay_mpv::DANMAKU_FONTS[0].0,
+    }
 }
 
 fn key_name(action: &KeyAction) -> &'static str {

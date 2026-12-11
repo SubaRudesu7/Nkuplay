@@ -231,7 +231,9 @@ private fun Body(
             RoundAction(NkIcons.Info, onInfo)
         }
         Groups(state, send)
-        EpisodeGrid(state.detailEpisodes, state.detailResumeFraction, columns = 6, cell = 54.dp, gap = 10.dp, fontSize = 16) { episode ->
+        val episodes = state.detailEpisodes
+        EpisodeGrid(episodes.map { it.cell(state.detailResumeFraction) }, columns = 6, cell = 54.dp, gap = 10.dp, fontSize = 16) { index ->
+            val episode = episodes[index]
             val shown = state.detailVersions.firstOrNull { versions -> versions.options.any { it.source == episode.source } }
             if (shown != null) onVersions(shown) else play(Command.OpenFile(episode.source))
         }
@@ -323,24 +325,34 @@ private fun Groups(state: State, send: (Command) -> Unit) {
     }
 }
 
+/** 选集里的一格：写的字（集数或“S1”），看完了、是不是“继续”那一集、本地有没有，和“继续”那一集看到哪。 */
+data class EpisodeCell(val label: String, val finished: Boolean, val current: Boolean, val local: Boolean, val fraction: Float)
+
+/** 详情页的一集换成一格。 */
+private fun DetailEpisode.cell(resumeFraction: Double) = EpisodeCell(
+    label = when {
+        number > 0 -> number.toString()
+        code.isNotEmpty() -> code
+        else -> title
+    },
+    finished = finished,
+    current = current,
+    local = local,
+    fraction = if (percent > 0) percent / 100f else resumeFraction.toFloat(),
+)
+
 /**
  * 选集：一格一格的数字。看完的灰底带勾，“继续”那一集蓝框带进度，本地有的白底，没找到的虚线框（点不了）。
- * 详情页和播放页面板的“选集”都用它。
+ * 详情页和播放页面板的“选集”都用它；点了回调第几格。
  */
 @Composable
-fun EpisodeGrid(
-    episodes: List<DetailEpisode>,
-    resumeFraction: Double,
-    columns: Int,
-    cell: Dp,
-    gap: Dp,
-    fontSize: Int,
-    onPlay: (DetailEpisode) -> Unit,
-) {
+fun EpisodeGrid(cells: List<EpisodeCell>, columns: Int, cell: Dp, gap: Dp, fontSize: Int, onPlay: (Int) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(gap)) {
-        for (row in episodes.chunked(columns)) {
+        cells.withIndex().chunked(columns).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
-                for (episode in row) EpisodeCell(episode, resumeFraction, Modifier.weight(1f).height(cell), fontSize, onPlay)
+                for ((index, episode) in row) {
+                    EpisodeCellView(episode, Modifier.weight(1f).height(cell), fontSize) { onPlay(index) }
+                }
                 repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
@@ -348,17 +360,13 @@ fun EpisodeGrid(
 }
 
 @Composable
-private fun EpisodeCell(episode: DetailEpisode, resumeFraction: Double, modifier: Modifier, fontSize: Int, onPlay: (DetailEpisode) -> Unit) {
+private fun EpisodeCellView(episode: EpisodeCell, modifier: Modifier, fontSize: Int, onPlay: () -> Unit) {
     val colors = Nk.colors
     val shape = RoundedCornerShape(12.dp)
-    val label = when {
-        episode.number > 0 -> episode.number.toString()
-        episode.code.isNotEmpty() -> episode.code
-        else -> episode.title
-    }
-    val small = label.length > 3
+    val current = episode.current && episode.local
+    val small = episode.label.length > 3
     val look = when {
-        episode.current && episode.local -> Modifier.whiteChip(shape).border(2.dp, colors.accent, shape)
+        current -> Modifier.whiteChip(shape).border(2.dp, colors.accent, shape)
         episode.finished -> Modifier.clip(shape).background(colors.chip)
         episode.local -> Modifier.whiteChip(shape)
         else -> Modifier.alpha(.7f).drawBehind {
@@ -376,21 +384,21 @@ private fun EpisodeCell(episode: DetailEpisode, resumeFraction: Double, modifier
     Box(
         modifier
             .then(look)
-            .clickable(interactionSource = null, indication = null, enabled = episode.local) { onPlay(episode) },
+            .clickable(interactionSource = null, indication = null, enabled = episode.local, onClick = onPlay),
         contentAlignment = Alignment.Center,
     ) {
         val color = when {
-            episode.current && episode.local -> colors.accent
+            current -> colors.accent
             episode.finished || !episode.local -> colors.text2
             else -> colors.text
         }
         val weight = when {
-            episode.current && episode.local -> Weight.Bold
+            current -> Weight.Bold
             episode.finished || !episode.local -> if (episode.local) Weight.Medium else Weight.Normal
             else -> Weight.Semibold
         }
         Txt(
-            label,
+            episode.label,
             if (small) 11.sp else fontSize.sp,
             Modifier.padding(horizontal = 4.dp),
             weight = weight,
@@ -398,13 +406,12 @@ private fun EpisodeCell(episode: DetailEpisode, resumeFraction: Double, modifier
             maxLines = 1,
             align = TextAlign.Center,
         )
-        if (episode.finished && !(episode.current && episode.local)) {
+        if (episode.finished && !current) {
             Icon(NkIcons.Checkmark, 9.dp, colors.text2, Modifier.align(Alignment.TopEnd).padding(top = 5.dp, end = 6.dp))
         }
-        if (episode.current && episode.local) {
-            val fraction = if (episode.percent > 0) episode.percent / 100f else resumeFraction.toFloat()
+        if (current) {
             ThinBar(
-                fraction,
+                episode.fraction,
                 colors.accentSoft,
                 colors.accent,
                 Modifier.align(Alignment.BottomCenter).padding(start = 10.dp, end = 10.dp, bottom = 6.dp).fillMaxWidth(),

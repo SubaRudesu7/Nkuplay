@@ -82,7 +82,6 @@ import uniffi.nkuplay_protocol.Section
 import uniffi.nkuplay_protocol.SkipMode
 import uniffi.nkuplay_protocol.State
 import uniffi.nkuplay_protocol.Toggle
-import kotlin.math.roundToInt
 
 /** 设置里的一类：名字和图标。 */
 enum class SettingsSection(val title: String, val icon: ImageVector) {
@@ -221,17 +220,12 @@ private fun ToggleItem(toggle: Toggle, on: Boolean, send: (Command) -> Unit) =
 /** 滑块一行：名字、130 宽的滑块、右边的数。拖的时候只在这里变，松手才交给引擎（引擎每次都存盘）。 */
 @Composable
 private fun SliderItem(amount: Amount, value: Double, send: (Command) -> Unit) {
-    val range = amount.range()
     var dragging by remember { mutableStateOf<Double?>(null) }
     val shown = dragging ?: value
-    fun snap(fraction: Float): Double {
-        val raw = range.min + fraction * (range.max - range.min)
-        return (range.min + ((raw - range.min) / range.step).roundToInt() * range.step).coerceIn(range.min, range.max)
-    }
     Item(amount.label(LANG)) {
         NkSlider(
-            ((shown - range.min) / (range.max - range.min)).toFloat(),
-            { dragging = snap(it) },
+            amount.fraction(shown),
+            { dragging = amount.snap(it) },
             Modifier.width(130.dp),
             onValueChangeFinished = {
                 dragging?.let { send(Command.SetAmount(amount, it)) }

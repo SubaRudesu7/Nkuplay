@@ -31,9 +31,15 @@ pub const FONTS: &[(&str, &str)] = &[
     ("SimSun", "simsun.ttc"),
 ];
 
-/// Android 上先只用系统自带的思源黑体（以后换成安装包里带的思源黑体、思源宋体）。
+/// Android 上用系统自带的思源黑体、思源宋体（Noto Sans / Serif CJK），第一个是默认的。
 #[cfg(target_os = "android")]
-pub const FONTS: &[(&str, &str)] = &[("Noto Sans CJK SC", "/system/fonts/NotoSansCJK-Regular.ttc")];
+pub const FONTS: &[(&str, &str)] = &[
+    ("Noto Sans CJK SC", "/system/fonts/NotoSansCJK-Regular.ttc"),
+    (
+        "Noto Serif CJK SC",
+        "/system/fonts/NotoSerifCJK-Regular.ttc",
+    ),
+];
 
 /// 字体文件在哪：Windows 在字体目录里，Android 写的就是完整路径。
 fn font_path(file: &str) -> Option<std::path::PathBuf> {

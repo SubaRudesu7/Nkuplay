@@ -106,7 +106,10 @@ private class MenuPosition(val alignEnd: Boolean, val room: Int, val gap: Int) :
     }
 }
 
-/** 菜单里的一项：44 高，可选的图标在左，[checked] 时右边一个强调色的勾。 */
+/**
+ * 菜单里的一项：44 高，可选的图标在左，[checked] 时右边一个强调色的勾。
+ * [compact] 是紧凑的一档（38 高、14.5 号字，播放页的倍速菜单）。
+ */
 @Composable
 fun MenuItem(
     text: String,
@@ -114,19 +117,20 @@ fun MenuItem(
     icon: ImageVector? = null,
     checked: Boolean = false,
     enabled: Boolean = true,
+    compact: Boolean = false,
 ) {
     val colors = Nk.colors
     Row(
         Modifier
             .fillMaxWidth()
-            .height(44.dp)
+            .height(if (compact) 38.dp else 44.dp)
             .pressable(RoundedCornerShape(8.dp), enabled, onClick)
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = if (compact) 14.dp else 12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) Icon(icon, 18.dp, colors.text3)
-        Txt(text, 15.sp, color = if (enabled) colors.text else colors.text2, maxLines = 1)
+        Txt(text, if (compact) 14.5.sp else 15.sp, color = if (enabled) colors.text else colors.text2, maxLines = 1)
         Spacer(Modifier.weight(1f))
         if (checked) Icon(NkIcons.Checkmark, 16.dp, colors.accent, Modifier.padding(start = 6.dp))
     }

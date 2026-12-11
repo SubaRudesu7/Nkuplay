@@ -1,43 +1,50 @@
 package io.github.subarudesu7.nkuplay.player
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
+import android.net.Uri
 import android.os.Bundle
+import android.provider.OpenableColumns
+import android.provider.Settings
+import android.util.Log
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.text.BasicText
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import io.github.subarudesu7.nkuplay.EngineHost
 import io.github.subarudesu7.nkuplay.NkuplayApp
+import io.github.subarudesu7.nkuplay.ui.NkTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import uniffi.nkuplay_ffi.fileSource
 import uniffi.nkuplay_protocol.Command
-import uniffi.nkuplay_protocol.DanmakuStatus
+import java.io.File
+import java.io.IOException
 
 /**
- * 播放页：横屏、沉浸式，画面铺满屏幕。第 1 步只打通画面和弹幕：单击暂停 / 继续，
- * 左上角一行小字显示弹幕状态；控制栏、手势、面板以后照效果图做。
+ * 播放页：只横屏、沉浸式，画面铺满屏幕。界面在 [PlayerScreen]；这里管窗口、亮度、系统音量和选文件。
+ * 引擎关掉视频（播完了“返回”这类）就退出这一页。
  */
-class PlayerActivity : ComponentActivity() {
+class PlayerActivity : ComponentActivity(), PlayerHost {
     private val engine: EngineHost get() = (application as NkuplayApp).engine
+    private val audio by lazy { getSystemService(Context.AUDIO_SERVICE) as AudioManager }
+
+    /** 选文件（字幕、弹幕文件）回来以后做的事。 */
+    private var picked: ((String) -> Unit)? = null
+    private val pickFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val then = picked
+        picked = null
+        if (uri != null && then != null) copyPicked(uri, then)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -48,7 +55,14 @@ class PlayerActivity : ComponentActivity() {
         if (savedInstanceState == null) {
             intent.getStringExtra(EXTRA_PATH)?.let { engine.send(Command.OpenFile(fileSource(it))) }
         }
-        setContent { Player(engine) }
+        setContent {
+            val state by engine.state.collectAsStateWithLifecycle()
+            val playback by engine.playback.collectAsStateWithLifecycle()
+            // 播放页的弹出层、面板都是浅色的，不跟深色模式。
+            NkTheme(dark = false) {
+                state?.let { PlayerScreen(it, playback, engine, this) }
+            }
+        }
     }
 
     /** 藏起状态栏和导航栏，画面伸进刘海；从边上划一下临时出来。 */
@@ -74,6 +88,55 @@ class PlayerActivity : ComponentActivity() {
         if (isFinishing) engine.send(Command.Close)
     }
 
+    // ——PlayerHost——
+
+    override fun close() = finish()
+
+    override var brightness: Float
+        get() {
+            val own = window.attributes.screenBrightness
+            if (own >= 0f) return own
+            // 没调过时跟着系统的亮度。
+            return Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128) / 255f
+        }
+        set(value) {
+            window.attributes = window.attributes.apply { screenBrightness = value.coerceIn(.01f, 1f) }
+        }
+
+    override var volume: Float
+        get() = audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        set(value) {
+            val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            // 不弹系统的音量条：播放页自己画。
+            audio.setStreamVolume(AudioManager.STREAM_MUSIC, Math.round(value.coerceIn(0f, 1f) * max), 0)
+        }
+
+    override fun pickFile(then: (String) -> Unit) {
+        picked = then
+        pickFile.launch(arrayOf("*/*"))
+    }
+
+    /** 系统选择器给的是 content:// 地址，引擎读不了：按原来的文件名拷到缓存里再交出去。 */
+    private fun copyPicked(uri: Uri, then: (String) -> Unit) {
+        lifecycleScope.launch {
+            val path = withContext(Dispatchers.IO) {
+                val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getString(0) else null
+                } ?: "picked"
+                val folder = File(cacheDir, "picked").apply { mkdirs() }
+                val copy = File(folder, name.replace('/', '_'))
+                try {
+                    contentResolver.openInputStream(uri)?.use { input -> copy.outputStream().use { input.copyTo(it) } }
+                    copy.path
+                } catch (error: IOException) {
+                    Log.w("Nkuplay", "选的文件没能读出来：$uri", error)
+                    null
+                }
+            }
+            if (path != null) then(path)
+        }
+    }
+
     companion object {
         private const val EXTRA_PATH = "path"
 
@@ -89,35 +152,17 @@ class PlayerActivity : ComponentActivity() {
     }
 }
 
-@Composable
-private fun Player(engine: EngineHost) {
-    val state by engine.state.collectAsStateWithLifecycle()
-    // 播放页里换集也算一次打开：记下来，回到主界面时不再进一次播放页。
-    LaunchedEffect(state?.opened) {
-        state?.let { engine.shownOpened = maxOf(engine.shownOpened, it.opened) }
-    }
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(Color.Black)
-            .pointerInput(Unit) { detectTapGestures(onTap = { engine.send(Command.TogglePlay) }) },
-    ) {
-        VideoSurface(Modifier.fillMaxSize())
-        val danmaku = state?.let { danmakuLine(it) }.orEmpty()
-        BasicText(
-            danmaku,
-            modifier = Modifier.align(Alignment.TopStart).padding(16.dp),
-            style = TextStyle(color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp),
-        )
-    }
-}
+/** 播放页要平台替它做的事。 */
+interface PlayerHost {
+    /** 离开播放页。 */
+    fun close()
 
-/** 左上角那行：弹幕到了哪一步。 */
-private fun danmakuLine(state: uniffi.nkuplay_protocol.State): String = when (state.danmaku) {
-    DanmakuStatus.LOADED -> "${state.danmakuAnime} ${state.danmakuEpisode} · ${state.danmakuCount} 条弹幕"
-    DanmakuStatus.MATCHING -> "正在识别…"
-    DanmakuStatus.NO_MATCH -> "未识别"
-    DanmakuStatus.UNAVAILABLE -> "弹幕未配置"
-    DanmakuStatus.FAILED -> "弹幕：${state.danmakuError}"
-    DanmakuStatus.OFF -> ""
+    /** 这一页的屏幕亮度，0 到 1。 */
+    var brightness: Float
+
+    /** 系统的媒体音量，0 到 1（和手机音量键是同一个）。 */
+    var volume: Float
+
+    /** 用系统的文件选择器选一个文件（字幕、弹幕文件），拷到本地以后交出路径。 */
+    fun pickFile(then: (String) -> Unit)
 }

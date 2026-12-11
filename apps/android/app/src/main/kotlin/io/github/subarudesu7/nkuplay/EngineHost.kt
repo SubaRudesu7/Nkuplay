@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import androidx.browser.customtabs.CustomTabsIntent
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,6 +35,11 @@ class EngineHost(cacheDir: String, dataDir: String, private val context: Context
     /** 播放器最后报的状态。 */
     val playback: StateFlow<Playback?> = _playback.asStateFlow()
 
+    /** 最后一次报播放状态的时候（`SystemClock.elapsedRealtime`）：两次之间界面按倍速自己往前推。 */
+    @Volatile
+    var playbackAt: Long = 0
+        private set
+
     // 放在上面几个后面：引擎一创建就在自己的线程上回调，那时它们得已经建好。
     // Bangumi 的令牌用 Keystore 加密后存。
     private val engine = Engine(cacheDir, dataDir, this, KeystoreVault(context))
@@ -55,6 +61,7 @@ class EngineHost(cacheDir: String, dataDir: String, private val context: Context
     }
 
     override fun playback(playback: Playback) {
+        playbackAt = SystemClock.elapsedRealtime()
         _playback.value = playback
     }
 

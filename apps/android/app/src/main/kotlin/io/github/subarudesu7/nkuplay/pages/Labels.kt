@@ -66,3 +66,16 @@ fun Amount.text(value: Double): String {
     val number = if (abs(value - Math.round(value)) < 1e-6) Math.round(value).toString() else "%.1f".format(value)
     return number + range().unit
 }
+
+/** 滑块位置（0 到 1）换成这一项的值，按步长取整。 */
+fun Amount.snap(fraction: Float): Double {
+    val range = range()
+    val raw = range.min + fraction * (range.max - range.min)
+    return (range.min + Math.round((raw - range.min) / range.step) * range.step).coerceIn(range.min, range.max)
+}
+
+/** 这一项的值在滑块上的位置（0 到 1）。 */
+fun Amount.fraction(value: Double): Float {
+    val range = range()
+    return ((value - range.min) / (range.max - range.min)).toFloat().coerceIn(0f, 1f)
+}

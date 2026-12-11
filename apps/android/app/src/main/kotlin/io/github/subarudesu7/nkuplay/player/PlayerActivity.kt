@@ -26,13 +26,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import uniffi.nkuplay_ffi.fileSource
+import uniffi.nkuplay_ffi.showVideoTrack
 import uniffi.nkuplay_protocol.Command
 import java.io.File
 import java.io.IOException
 
 /**
  * 播放页：只横屏、沉浸式，画面铺满屏幕。界面在 [PlayerScreen]；这里管窗口、亮度、系统音量和选文件。
- * 引擎关掉视频（播完了“返回”这类）就退出这一页。
+ * 引擎关掉视频（播完了“返回”这类）就退出这一页。切到后台、锁屏时接着放声音（[PlaybackService]）。
  */
 class PlayerActivity : ComponentActivity(), PlayerHost {
     private val engine: EngineHost get() = (application as NkuplayApp).engine
@@ -51,10 +52,11 @@ class PlayerActivity : ComponentActivity(), PlayerHost {
         immerse()
         // 播放时不熄屏。
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        // 给了路径就打开它（以后“用 Nkuplay 打开”用）；没给时视频已经由主界面打开了。
+        // 给了路径就打开它；没给时视频已经由主界面打开了。
         if (savedInstanceState == null) {
             intent.getStringExtra(EXTRA_PATH)?.let { engine.send(Command.OpenFile(fileSource(it))) }
         }
+        PlaybackService.start(this)
         setContent {
             val state by engine.state.collectAsStateWithLifecycle()
             val playback by engine.playback.collectAsStateWithLifecycle()
@@ -76,16 +78,33 @@ class PlayerActivity : ComponentActivity(), PlayerHost {
         }
     }
 
+    /** 切到后台时关掉的视频轨，回来要打开。 */
+    private var videoHidden = false
+
+    override fun onStart() {
+        super.onStart()
+        if (videoHidden) {
+            videoHidden = false
+            showVideoTrack(true)
+        }
+    }
+
     override fun onStop() {
         super.onStop()
-        // 切到后台先暂停（后台播放以后再做）。
-        if (!isFinishing) engine.send(Command.Pause)
+        // 切到后台、锁屏：接着放声音。没有显示画面的表面时 mpv 会一直等着画，先关掉视频轨。
+        if (!isFinishing && !isChangingConfigurations) {
+            videoHidden = true
+            showVideoTrack(false)
+        }
     }
 
     override fun onDestroy() {
         super.onDestroy()
-        // 离开播放页：记下看到哪里，关掉视频。
-        if (isFinishing) engine.send(Command.Close)
+        // 离开播放页：记下看到哪里，关掉视频；后台播放的服务也停。
+        if (isFinishing) {
+            engine.send(Command.Close)
+            stopService(Intent(this, PlaybackService::class.java))
+        }
     }
 
     // ——PlayerHost——

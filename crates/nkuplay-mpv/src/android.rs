@@ -43,19 +43,22 @@ pub(crate) fn config_dir() -> Option<CString> {
     CString::new(dir.to_str()?).ok()
 }
 
-/// 在 `dir/fonts` 里放好字体：没有就建一个指向系统字体的链接。
+/// 在 `dir/fonts` 里放好弹幕能选的字体（思源黑体、思源宋体）：没有就建一个指向系统字体的链接。
 fn prepare_fonts(dir: &Path) -> std::io::Result<()> {
     let fonts = dir.join("fonts");
     std::fs::create_dir_all(&fonts)?;
-    let system = Path::new(nkuplay_danmaku::FONTS[0].1);
-    let Some(name) = system.file_name() else {
-        return Ok(());
-    };
-    let link = fonts.join(name);
-    if link.exists() || !system.is_file() {
-        return Ok(());
+    for (_, file) in nkuplay_danmaku::FONTS {
+        let system = Path::new(file);
+        let Some(name) = system.file_name() else {
+            continue;
+        };
+        let link = fonts.join(name);
+        if link.exists() || !system.is_file() {
+            continue;
+        }
+        // 指向的文件不在了的旧链接先删掉。
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(system, &link)?;
     }
-    // 指向的文件不在了的旧链接先删掉。
-    let _ = std::fs::remove_file(&link);
-    std::os::unix::fs::symlink(system, &link)
+    Ok(())
 }

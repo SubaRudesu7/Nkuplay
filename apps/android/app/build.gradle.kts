@@ -242,6 +242,9 @@ dependencies {
     implementation("dev.chrisbanes.haze:haze:2.2.0")
     implementation("dev.chrisbanes.haze:haze-blur:2.2.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
+    // 海报、剧照：网上的图和缓存里的本地文件。
+    implementation("io.coil-kt.coil3:coil-compose:3.7.0")
+    implementation("io.coil-kt.coil3:coil-network-okhttp:3.7.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     // UniFFI 生成的 Kotlin 绑定用 JNA 调 Rust 库。
     implementation("net.java.dev.jna:jna:5.19.1@aar")

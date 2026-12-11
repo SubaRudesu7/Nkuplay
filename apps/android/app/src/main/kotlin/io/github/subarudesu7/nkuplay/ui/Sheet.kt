@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
@@ -37,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
@@ -52,9 +54,16 @@ private const val DISMISS_VELOCITY = 1500f
  * 底部弹出层：替代 Windows 的小窗口和对话框（选择版本、资料）。背后盖一层暗色，弹出层是玻璃
  * （模糊页面）、上面两个角圆 26，顶上一条拖动条。点暗处、按返回、往下拖都会关掉。
  * 放在 [GlassPage] 的浮层里。
+ * [top] 不为空时弹出层从离屏幕顶 [top] 处一直铺到底（资料那样内容多、自己滚动的），底下不留空，
+ * 内容自己让出导航栏。
  */
 @Composable
-fun BoxScope.BottomSheet(visible: Boolean, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+fun BoxScope.BottomSheet(
+    visible: Boolean,
+    onDismiss: () -> Unit,
+    top: Dp? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     // 暗处和弹出层各一个过渡状态（一个状态只能给一个动画用）。
     val veil = remember { MutableTransitionState(false) }
     val shown = remember { MutableTransitionState(false) }
@@ -84,6 +93,7 @@ fun BoxScope.BottomSheet(visible: Boolean, onDismiss: () -> Unit, content: @Comp
         val navigation = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         Column(
             Modifier
+                .then(if (top != null) Modifier.padding(top = top).fillMaxHeight() else Modifier)
                 .fillMaxWidth()
                 .offset { IntOffset(0, drag.roundToInt()) }
                 .glass(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp), tint = colors.sheet, shadow = false, behind = VEIL)
@@ -100,7 +110,7 @@ fun BoxScope.BottomSheet(visible: Boolean, onDismiss: () -> Unit, content: @Comp
                         }
                     },
                 )
-                .padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = maxOf(40.dp, navigation + 12.dp)),
+                .padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = if (top != null) 0.dp else maxOf(40.dp, navigation + 12.dp)),
         ) {
             Box(
                 Modifier

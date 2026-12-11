@@ -42,14 +42,22 @@
             </intent-filter>
         </activity>
 
-        <!-- 播放页只横屏；转屏、换尺寸不重建，Surface 照常跟着变。 -->
+        <!-- 播放页只横屏；转屏、换尺寸不重建，Surface 照常跟着变。别的应用可以用它打开视频。 -->
         <activity
             android:name=".player.PlayerActivity"
-            android:exported="false"
+            android:exported="true"
             android:launchMode="singleTop"
             android:screenOrientation="sensorLandscape"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
-            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />
+            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="file" />
+                <data android:scheme="content" />
+                <data android:mimeType="video/*" />
+            </intent-filter>
+        </activity>
 
         <!-- 放视频期间的前台服务：后台播放、锁屏和耳机的播放控制、音频焦点。 -->
         <service

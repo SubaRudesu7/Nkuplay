@@ -6,6 +6,9 @@ import android.content.Intent
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Bundle
+import android.os.Environment
+import android.provider.DocumentsContract
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.util.Log
@@ -34,6 +37,7 @@ import java.io.IOException
 /**
  * 播放页：只横屏、沉浸式，画面铺满屏幕。界面在 [PlayerScreen]；这里管窗口、亮度、系统音量和选文件。
  * 引擎关掉视频（播完了“返回”这类）就退出这一页。切到后台、锁屏时接着放声音（[PlaybackService]）。
+ * 别的应用（文件管理器）可以用它打开视频。
  */
 class PlayerActivity : ComponentActivity(), PlayerHost {
     private val engine: EngineHost get() = (application as NkuplayApp).engine
@@ -52,10 +56,8 @@ class PlayerActivity : ComponentActivity(), PlayerHost {
         immerse()
         // 播放时不熄屏。
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        // 给了路径就打开它；没给时视频已经由主界面打开了。
-        if (savedInstanceState == null) {
-            intent.getStringExtra(EXTRA_PATH)?.let { engine.send(Command.OpenFile(fileSource(it))) }
-        }
+        // 给了路径（或别的应用让我们打开一个视频）就打开它；没给时视频已经由主界面打开了。
+        if (savedInstanceState == null && !openFrom(intent)) return finish()
         PlaybackService.start(this)
         setContent {
             val state by engine.state.collectAsStateWithLifecycle()
@@ -76,6 +78,11 @@ class PlayerActivity : ComponentActivity(), PlayerHost {
             hide(WindowInsetsCompat.Type.systemBars())
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        openFrom(intent)
     }
 
     /** 切到后台时关掉的视频轨，回来要打开。 */
@@ -105,6 +112,47 @@ class PlayerActivity : ComponentActivity(), PlayerHost {
             engine.send(Command.Close)
             stopService(Intent(this, PlaybackService::class.java))
         }
+    }
+
+    /**
+     * 按 [intent] 打开视频：带路径的（主界面以外打开某个文件）、别的应用的“打开方式”（VIEW）。
+     * 什么都没带时视频已经由主界面打开了，也算成功；地址换不成能读的路径时返回假。
+     */
+    private fun openFrom(intent: Intent): Boolean {
+        val path = intent.getStringExtra(EXTRA_PATH)
+            ?: if (intent.action == Intent.ACTION_VIEW) intent.data?.let(::pathOf) ?: return false else return true
+        engine.send(Command.OpenFile(fileSource(path)))
+        return true
+    }
+
+    /**
+     * 别的应用给的地址换成文件路径（引擎按路径认番、取弹幕，mpv 也按路径读）：`file://` 直接用；
+     * `content://` 先问媒体库，再认系统“文件”的文档编号，最后看地址里有没有 /storage/ 开头的真实路径。
+     * 读文件靠“所有文件访问权限”。
+     */
+    private fun pathOf(uri: Uri): String? {
+        fun readable(path: String?) = path?.takeIf { File(it).isFile }
+        if (uri.scheme == "file") return readable(uri.path)
+        if (uri.scheme != "content") return null
+        runCatching {
+            contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.DATA), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            }
+        }.getOrNull()?.let(::readable)?.let { return it }
+        if (DocumentsContract.isDocumentUri(this, uri)) {
+            val id = DocumentsContract.getDocumentId(uri)
+            when {
+                // 下载内容：“raw:/storage/emulated/0/Download/…”。
+                id.startsWith("raw:") -> readable(id.removePrefix("raw:"))?.let { return it }
+                // 系统“文件”的内部存储：“primary:Download/…”。
+                uri.authority == "com.android.externalstorage.documents" && id.startsWith("primary:") ->
+                    readable(File(Environment.getExternalStorageDirectory(), id.removePrefix("primary:")).path)?.let { return it }
+            }
+        }
+        // 不少文件管理器把真实路径放在地址里：“content://…/root/storage/emulated/0/…”。
+        val raw = Uri.decode(uri.path.orEmpty())
+        val at = raw.indexOf("/storage/")
+        return if (at >= 0) readable(raw.substring(at)) else null
     }
 
     // ——PlayerHost——

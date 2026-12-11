@@ -6,6 +6,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -86,6 +87,9 @@ fun Txt(
     align: TextAlign = TextAlign.Unspecified,
     maxLines: Int = Int.MAX_VALUE,
     lineHeight: TextUnit = TextUnit.Unspecified,
+    letterSpacing: TextUnit = TextUnit.Unspecified,
+    /** 压在背景图上的字垫的光或阴影（设置里的“字体颜色”）。 */
+    shadow: Shadow? = null,
 ) {
     BasicText(
         text = text,
@@ -98,6 +102,10 @@ fun Txt(
             fontFamily = uiFont(weight),
             textAlign = align,
             lineHeight = lineHeight,
+            letterSpacing = letterSpacing,
+            shadow = shadow,
+            // 数字等宽：时间、集数排起来整齐。
+            fontFeatureSettings = "tnum",
         ),
         overflow = TextOverflow.Ellipsis,
         maxLines = maxLines,

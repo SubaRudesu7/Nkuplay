@@ -1,11 +1,15 @@
 package io.github.subarudesu7.nkuplay
 
 import android.app.Application
+import coil3.ImageLoader
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
+import coil3.request.crossfade
 import uniffi.nkuplay_ffi.setPlayerFilesDir
 import uniffi.nkuplay_ffi.startPlayer
 
 /** 应用：先加载 Rust 库，再启动播放内核和引擎。整个进程只有一个引擎。 */
-class NkuplayApp : Application() {
+class NkuplayApp : Application(), SingletonImageLoader.Factory {
     lateinit var engine: EngineHost
         private set
 
@@ -24,4 +28,8 @@ class NkuplayApp : Application() {
         }
         engine = EngineHost(cacheDir.path, filesDir.path, this)
     }
+
+    /** 海报、剧照加载出来时淡入。 */
+    override fun newImageLoader(context: PlatformContext): ImageLoader =
+        ImageLoader.Builder(context).crossfade(true).build()
 }

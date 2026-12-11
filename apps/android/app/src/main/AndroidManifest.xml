@@ -24,6 +24,11 @@
             </intent-filter>
         </activity>
 
+        <!-- 零件页：设计系统的零件摆在一起，和效果图对样子。 -->
+        <activity
+            android:name=".ui.DesignActivity"
+            android:exported="false" />
+
         <!-- Bangumi 授权完浏览器转到 nkuplay://callback，交给引擎换令牌。 -->
         <activity
             android:name=".SignInCallbackActivity"

@@ -12,11 +12,24 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// 只打包这两种：真机（arm64）和模拟器（x86_64）。
-val androidAbis = listOf("arm64-v8a", "x86_64")
+// 默认打包这两种：真机（arm64）和模拟器（x86_64）。发版只要真机的：`-Pnkuplay.abis=arm64-v8a`。
+val androidAbis = providers.gradleProperty("nkuplay.abis").orNull?.split(",")?.map { it.trim() }
+    ?: listOf("arm64-v8a", "x86_64")
 val ndkVersionName = "29.0.14206865"
 // 仓库根目录：Rust 的工作区在那里。
 val repoRoot: File = rootDir.resolve("../..").canonicalFile
+
+// 版本号和 Windows 版一样取 Cargo.toml 的 workspace.package.version，发版只改那一处（和 Nkuplay.csproj）。
+// 版本代码按“主 × 10000 + 次 × 100 + 修订”算，新版总比旧版大。
+val appVersion: String = Regex("""(?m)^version = "([^"]+)"""")
+    .find(repoRoot.resolve("Cargo.toml").readText())?.groupValues?.get(1)
+    ?: error("Cargo.toml 里没有 version")
+val appVersionCode: Int = appVersion.split(".").map { it.takeWhile(Char::isDigit).toInt() }
+    .let { (major, minor, patch) -> major * 10000 + minor * 100 + patch }
+
+// 正式签名：密钥文件、密码、别名从环境变量读（本地是用户级环境变量，发版时 CI 从 secret 注入），
+// 不写进任何文件。没设时 release 包退回调试签名，只能自己试，不能发。
+val releaseKeystore: String? = providers.environmentVariable("NKUPLAY_KEYSTORE").orNull
 
 android {
     namespace = "io.github.subarudesu7.nkuplay"
@@ -33,11 +46,29 @@ android {
         // Android 12 起才有背后模糊（玻璃），只支持这些机型。
         minSdk = 31
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.1"
+        versionCode = appVersionCode
+        versionName = appVersion
         // 引擎只编了这两种，别的依赖（JNA 等）带的其他 ABI 不打进来，免得 32 位机装上就崩。
         ndk {
             abiFilters += androidAbis
+        }
+    }
+
+    signingConfigs {
+        create("release") {
+            if (releaseKeystore != null) {
+                storeFile = file(releaseKeystore)
+                storePassword = providers.environmentVariable("NKUPLAY_KEYSTORE_PASSWORD").orNull
+                keyAlias = providers.environmentVariable("NKUPLAY_KEY_ALIAS").orNull ?: "nkuplay"
+                // PKCS12 的密钥库里，密钥的密码就是库的密码。
+                keyPassword = storePassword
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            signingConfig = signingConfigs.getByName(if (releaseKeystore != null) "release" else "debug")
         }
     }
 

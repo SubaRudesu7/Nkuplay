@@ -402,13 +402,9 @@ private fun PlaySettings(state: State, send: (Command) -> Unit) {
             { ToggleItem(Toggle.PREVIEW, state.hoverPreview, send) },
         ),
     )
+    // 手机上只放本地文件，读得快，“预缓存”没有用处，不放。
     Heading("解码")
-    Card(
-        listOf(
-            { ToggleItem(Toggle.HWDEC, state.hwdec, send) },
-            { SliderItem(Amount.CACHE, state.cacheMb, send) },
-        ),
-    )
+    Card(listOf({ ToggleItem(Toggle.HWDEC, state.hwdec, send) }))
 }
 
 @Composable

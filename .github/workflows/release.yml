@@ -1,5 +1,6 @@
 # 发版：推 v 开头的标签（比如 v0.1.0）时，Windows 编 Release 版、打压缩包和安装包（scripts/package.ps1），
-# 安卓编正式签名的 APK（只要 arm64）；最后建一个 Release 草稿把这几个包传上去，说明改好以后由人在 GitHub 上点“发布”。
+# 安卓编正式签名的 APK（只要 arm64）；最后建一个 Release 草稿把这几个包传上去，说明取自 CHANGELOG.md，
+# 由人在 GitHub 上看过再点“发布”。
 # 手动运行（workflow_dispatch）只打包、上传成 artifact，不建 Release，用来发版前试一遍。
 # 凭证和签名密钥只在打包那一步从 secret 注入；PR 不触发这个工作流。
 
@@ -122,6 +123,12 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+      # Release 的说明取自 CHANGELOG.md 里这一版的那一节，没写就别往下编。
+      - name: 核对更新记录
+        run: |
+          scripts/changelog.sh "${{ steps.version.outputs.version }}" > notes.md
+          cat notes.md
+
       # 没有签名密钥就别往下编：发出去的包必须是正式签名的。
       - name: 检查签名密钥
         env:
@@ -203,6 +210,8 @@ jobs:
     needs: [package, android]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v7
+
       - uses: actions/download-artifact@v7
         with:
           path: dist
@@ -213,8 +222,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.android.outputs.version }}
         run: |
+          scripts/changelog.sh "$VERSION" > notes.md
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
             "dist/Nkuplay-$VERSION-win-x64.zip" \
             "dist/Nkuplay-$VERSION-win-x64-setup.exe" \
             "dist/Nkuplay-$VERSION-android-arm64.apk" \
-            --draft --title "Nkuplay $VERSION" --generate-notes
+            --draft --title "Nkuplay $VERSION" --notes-file notes.md

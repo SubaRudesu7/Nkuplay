@@ -198,7 +198,7 @@ public sealed partial class PlayerView : UserControl
             lastInput = DateTime.UtcNow;
             ShowBars(true);
             AttachVideo();
-            // 刚显示出来时还不能拿焦点，等这一轮排版完。
+            // 刚显示出来时还不能拿焦点，等这一轮排版完；这时还拿不到的，KeepFocus 接着拿。
             DispatcherQueue.TryEnqueue(() => Focus(FocusState.Programmatic));
         }
         else
@@ -257,7 +257,7 @@ public sealed partial class PlayerView : UserControl
         NkuplayFfiMethods.ResizeVideo(width, height, scale);
     }
 
-    /// <summary>每次屏幕刷新：让内核画一帧；每 0.1 秒更新一次时间、看要不要收起上下栏。</summary>
+    /// <summary>每次屏幕刷新：让内核画一帧；每 0.1 秒更新一次时间、看要不要收起上下栏、焦点在不在。</summary>
     private void OnRendering(object? sender, object e)
     {
         NkuplayFfiMethods.Frame();
@@ -313,6 +313,39 @@ public sealed partial class PlayerView : UserControl
         {
             ShowBars(false);
         }
+        KeepFocus();
+    }
+
+    /// <summary>
+    /// 播放页开着时把键盘焦点留在播放页里。WinUI 只把按键交给有焦点的元素，窗口里没有焦点时快捷键就没用，
+    /// 要点一下画面才好：首页的卡片拿不到焦点，详情页点过的那一集重建后焦点会丢，播放页刚显示时也常拿不到焦点。
+    /// 所以每 0.1 秒看一次，焦点不在播放页里就拿回来；弹出层开着时不抢（一抢它就关了）。
+    /// </summary>
+    private void KeepFocus()
+    {
+        if (Visibility != Visibility.Visible || XamlRoot is null || openFlyouts > 0
+            || VisualTreeHelper.GetOpenPopupsForXamlRoot(XamlRoot).Count > 0)
+        {
+            return;
+        }
+        if (FocusManager.GetFocusedElement(XamlRoot) is UIElement focused && IsMine(focused))
+        {
+            return;
+        }
+        Focus(FocusState.Programmatic);
+    }
+
+    /// <summary>这个元素在不在播放页里（面板、手动匹配的输入框也算）。</summary>
+    private bool IsMine(DependencyObject element)
+    {
+        for (var at = element; at is not null; at = VisualTreeHelper.GetParent(at))
+        {
+            if (at == this)
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void EndSeek()
@@ -341,6 +374,9 @@ public sealed partial class PlayerView : UserControl
     /// 藏起或显示指针（原来上下栏收起时只是把栏变透明，指针一直在：沉浸时指针不藏的原因）。
     /// 指针归 WinUI 管，Win32 的 ShowCursor、SetCursor 不起作用（试过：计数变了，指针还在），
     /// 所以换成一个透明的光标，显示时换回默认。
+    /// 只设 ProtectedCursor 不够：WinUI 要等指针动了才重新看指针在哪个元素上，进播放页以后指针一直没动的话，
+    /// 它还当指针停在原来那一页上，播放页的光标不起作用，沉浸时指针就不藏。所以同时直接设给整个窗口内容的指针源，
+    /// 指针动了以后再由 WinUI 按指针下面的元素管。
     /// </summary>
     private void HideCursor(bool hide)
     {
@@ -350,7 +386,25 @@ public sealed partial class PlayerView : UserControl
         }
         cursorHidden = hide;
         ProtectedCursor = hide ? Blank : null;
+        var cursor = hide ? Blank : Arrow;
+        if (cursor is null || XamlRoot?.ContentIsland is not { } island)
+        {
+            return;
+        }
+        try
+        {
+            InputPointerSource.GetForIsland(island).Cursor = cursor;
+        }
+        catch (Exception)
+        {
+            // 取不到指针源时只靠 ProtectedCursor（指针动过以后照样能藏）。
+        }
     }
+
+    private static InputCursor? arrow;
+
+    /// <summary>默认的箭头光标。</summary>
+    private static InputCursor Arrow => arrow ??= InputSystemCursor.Create(InputSystemCursorShape.Arrow);
 
     private static InputCursor? blank;
 
@@ -597,7 +651,8 @@ public sealed partial class PlayerView : UserControl
         bool Is(string shortcut) => Shortcut.Parse(shortcut)?.Matches(e.Key, control, alt, shift) == true;
         var repeat = e.KeyStatus.WasKeyDown;
 
-        // 快进键：点一下快进一步，按住是长按快进（默认是同一个键）。左右键不叫出上下栏。
+        // 快捷键都不叫出上下栏：沉浸时按暂停、音量这些，画面上不该冒出控制栏（开面板的键会连栏一起出来）。
+        // 快进键：点一下快进一步，按住是长按快进（默认是同一个键）。
         if (Is(keys.Hold))
         {
             holdSince ??= DateTime.UtcNow;
@@ -610,15 +665,8 @@ public sealed partial class PlayerView : UserControl
             return;
         }
         Command? command = null;
-        var quiet = false;
-        if (Is(keys.Forward))
-        {
-            (command, quiet) = (new Command.SeekSteps(1), true);
-        }
-        else if (Is(keys.Rewind))
-        {
-            (command, quiet) = (new Command.SeekSteps(-1), true);
-        }
+        if (Is(keys.Forward)) command = new Command.SeekSteps(1);
+        else if (Is(keys.Rewind)) command = new Command.SeekSteps(-1);
         else if (repeat && !Is(keys.Louder) && !Is(keys.Quieter))
         {
             // 除了音量，别的键按住不放时只算一次。
@@ -648,10 +696,6 @@ public sealed partial class PlayerView : UserControl
         if (command is not null)
         {
             Send(command);
-        }
-        if (!quiet)
-        {
-            Active();
         }
         e.Handled = true;
     }

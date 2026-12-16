@@ -55,6 +55,10 @@ public sealed partial class PlayerView : UserControl
     /// <summary>按状态更新控件时，控件的变化不当成用户的操作。</summary>
     private bool updating;
 
+    /// <summary>沉浸时调音量，画面中间的音量提示停留多久（之后 0.2 秒淡出）。</summary>
+    private static readonly TimeSpan VolumeHintStay = TimeSpan.FromSeconds(1);
+    private readonly DispatcherTimer volumeHint = new();
+
     public PlayerView()
     {
         InitializeComponent();
@@ -119,8 +123,13 @@ public sealed partial class PlayerView : UserControl
 
         RegisterPropertyChangedCallback(VisibilityProperty, (_, _) => OnShownChanged());
         PanelView.CloseRequested += ClosePanel;
-        // 面板不要高过画面：上面留出顶栏，下面在底栏上面。
-        Root.SizeChanged += (_, _) => PanelView.MaxHeight = Math.Max(200, Root.ActualHeight - 132 - 64);
+        Root.SizeChanged += (_, _) => PlacePanel();
+        BottomBar.SizeChanged += (_, _) => PlacePanel();
+
+        // 音量胶囊的投影：大约 0 12 32 #0006，照着圆角底色的形状。
+        Shadows.Drop(VolumeShadow, VolumeBack, 32, 12, 0.4f);
+        volumeHint.Interval = VolumeHintStay;
+        volumeHint.Tick += (_, _) => HideVolumeHint();
     }
 
     /// <summary>拖动窗口用的区域：顶栏空着的地方。</summary>
@@ -167,7 +176,8 @@ public sealed partial class PlayerView : UserControl
             item.IsChecked = (double)item.Tag == state.Speed;
         }
         VolumeSlider.Value = state.Volume;
-        VolumeText.Text = $"{state.VolumePercent}";
+        VolumeText.Text = $"{state.VolumePercent}%";
+        ShowVolume(state.VolumePercent);
         Volume.Content = Icon(state.Muted ? "mute" : "volume", 22);
 
         SkipButton.Visibility = state.SkipShown ? Visibility.Visible : Visibility.Collapsed;
@@ -198,7 +208,7 @@ public sealed partial class PlayerView : UserControl
             lastInput = DateTime.UtcNow;
             ShowBars(true);
             AttachVideo();
-            // 刚显示出来时还不能拿焦点，等这一轮排版完。
+            // 刚显示出来时还不能拿焦点，等这一轮排版完；这时还拿不到的，KeepFocus 接着拿。
             DispatcherQueue.TryEnqueue(() => Focus(FocusState.Programmatic));
         }
         else
@@ -210,6 +220,7 @@ public sealed partial class PlayerView : UserControl
             }
             DetachVideo();
             ClosePanel();
+            HideVolumeHint();
         }
     }
 
@@ -257,7 +268,7 @@ public sealed partial class PlayerView : UserControl
         NkuplayFfiMethods.ResizeVideo(width, height, scale);
     }
 
-    /// <summary>每次屏幕刷新：让内核画一帧；每 0.1 秒更新一次时间、看要不要收起上下栏。</summary>
+    /// <summary>每次屏幕刷新：让内核画一帧；每 0.1 秒更新一次时间、看要不要收起上下栏、焦点在不在。</summary>
     private void OnRendering(object? sender, object e)
     {
         NkuplayFfiMethods.Frame();
@@ -313,6 +324,39 @@ public sealed partial class PlayerView : UserControl
         {
             ShowBars(false);
         }
+        KeepFocus();
+    }
+
+    /// <summary>
+    /// 播放页开着时把键盘焦点留在播放页里。WinUI 只把按键交给有焦点的元素，窗口里没有焦点时快捷键就没用，
+    /// 要点一下画面才好：首页的卡片拿不到焦点，详情页点过的那一集重建后焦点会丢，播放页刚显示时也常拿不到焦点。
+    /// 所以每 0.1 秒看一次，焦点不在播放页里就拿回来；弹出层开着时不抢（一抢它就关了）。
+    /// </summary>
+    private void KeepFocus()
+    {
+        if (Visibility != Visibility.Visible || XamlRoot is null || openFlyouts > 0
+            || VisualTreeHelper.GetOpenPopupsForXamlRoot(XamlRoot).Count > 0)
+        {
+            return;
+        }
+        if (FocusManager.GetFocusedElement(XamlRoot) is UIElement focused && IsMine(focused))
+        {
+            return;
+        }
+        Focus(FocusState.Programmatic);
+    }
+
+    /// <summary>这个元素在不在播放页里（面板、手动匹配的输入框也算）。</summary>
+    private bool IsMine(DependencyObject element)
+    {
+        for (var at = element; at is not null; at = VisualTreeHelper.GetParent(at))
+        {
+            if (at == this)
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void EndSeek()
@@ -341,6 +385,9 @@ public sealed partial class PlayerView : UserControl
     /// 藏起或显示指针（原来上下栏收起时只是把栏变透明，指针一直在：沉浸时指针不藏的原因）。
     /// 指针归 WinUI 管，Win32 的 ShowCursor、SetCursor 不起作用（试过：计数变了，指针还在），
     /// 所以换成一个透明的光标，显示时换回默认。
+    /// 只设 ProtectedCursor 不够：WinUI 要等指针动了才重新看指针在哪个元素上，进播放页以后指针一直没动的话，
+    /// 它还当指针停在原来那一页上，播放页的光标不起作用，沉浸时指针就不藏。所以同时直接设给整个窗口内容的指针源，
+    /// 指针动了以后再由 WinUI 按指针下面的元素管。
     /// </summary>
     private void HideCursor(bool hide)
     {
@@ -350,7 +397,25 @@ public sealed partial class PlayerView : UserControl
         }
         cursorHidden = hide;
         ProtectedCursor = hide ? Blank : null;
+        var cursor = hide ? Blank : Arrow;
+        if (cursor is null || XamlRoot?.ContentIsland is not { } island)
+        {
+            return;
+        }
+        try
+        {
+            InputPointerSource.GetForIsland(island).Cursor = cursor;
+        }
+        catch (Exception)
+        {
+            // 取不到指针源时只靠 ProtectedCursor（指针动过以后照样能藏）。
+        }
     }
+
+    private static InputCursor? arrow;
+
+    /// <summary>默认的箭头光标。</summary>
+    private static InputCursor Arrow => arrow ??= InputSystemCursor.Create(InputSystemCursorShape.Arrow);
 
     private static InputCursor? blank;
 
@@ -401,21 +466,28 @@ public sealed partial class PlayerView : UserControl
 
     private void OnBarExited(object sender, PointerRoutedEventArgs e) => overBar = false;
 
-    /// <summary>弹出层跟着窗口的深浅（默认跟随系统），不跟着深色的底栏。</summary>
+    /// <summary>
+    /// 弹出层跟着窗口的深浅（默认跟随系统），不跟着深色的底栏。倍速菜单和右键菜单挂在底栏外面，本来就跟着窗口；
+    /// 音量胶囊挂在底栏的音量按钮上：这时外框已经做好了，换外框的样式不起作用，所以把深浅直接设在内容上。
+    /// </summary>
     private void OnFlyoutOpening(object? sender, object e)
     {
         openFlyouts++;
-        var theme = (window?.Content as FrameworkElement)?.ActualTheme ?? ElementTheme.Default;
-        var style = (Type type) => new Style(type) { Setters = { new Setter(RequestedThemeProperty, theme) } };
-        switch (sender)
+        if (sender is Flyout { Content: FrameworkElement content })
         {
-            case MenuFlyout menu:
-                menu.MenuFlyoutPresenterStyle = style(typeof(MenuFlyoutPresenter));
-                break;
-            case Flyout flyout:
-                flyout.FlyoutPresenterStyle = style(typeof(FlyoutPresenter));
-                break;
+            content.RequestedTheme = (window?.Content as FrameworkElement)?.ActualTheme ?? ElementTheme.Default;
         }
+    }
+
+    /// <summary>倍速按钮：把替身挪到按钮的位置、大小一样，再在替身上打开菜单（为什么见 XAML 里 SpeedAnchor）。</summary>
+    private void OnSpeed(object sender, RoutedEventArgs e)
+    {
+        var at = Speed.TransformToVisual(Root).TransformPoint(default);
+        SpeedAnchor.Margin = new Thickness(at.X, at.Y, 0, 0);
+        SpeedAnchor.Width = Speed.ActualWidth;
+        SpeedAnchor.Height = Speed.ActualHeight;
+        SpeedAnchor.UpdateLayout();
+        SpeedMenu.ShowAt(SpeedAnchor);
     }
 
     private void OnFlyoutClosed(object? sender, object e)
@@ -429,6 +501,21 @@ public sealed partial class PlayerView : UserControl
 
     private bool PanelOpen => PanelView.Visibility == Visibility.Visible;
 
+    /// <summary>
+    /// 面板紧贴在设置按钮正上方（定稿 light-panel-hug.png）：底边离按钮 8，右边和底栏右端一齐（离窗口 24），
+    /// 会盖住进度条最右边一段；最高到顶栏下面。窗口、底栏大小变了重新算。
+    /// </summary>
+    private void PlacePanel()
+    {
+        if (Root.ActualHeight <= 0 || PanelButton.ActualHeight <= 0)
+        {
+            return;
+        }
+        var top = PanelButton.TransformToVisual(Root).TransformPoint(default).Y;
+        PanelView.Margin = new Thickness(0, 0, 24, Math.Max(0, Root.ActualHeight - top + 8));
+        PanelView.MaxHeight = Math.Max(200, top - 8 - TopBar.ActualHeight);
+    }
+
     /// <summary>打开面板的一页；已经开着这一页就关掉。</summary>
     private void TogglePanel(PanelTab tab)
     {
@@ -437,6 +524,8 @@ public sealed partial class PlayerView : UserControl
             ClosePanel();
             return;
         }
+        PlacePanel();
+        PanelDismiss.Visibility = Visibility.Visible;
         PanelView.Visibility = Visibility.Visible;
         PanelView.Show(tab);
         PanelButton.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF));
@@ -450,9 +539,17 @@ public sealed partial class PlayerView : UserControl
             return;
         }
         PanelView.Visibility = Visibility.Collapsed;
+        PanelDismiss.Visibility = Visibility.Collapsed;
         PanelButton.ClearValue(BackgroundProperty);
         Active();
         Focus(FocusState.Programmatic);
+    }
+
+    /// <summary>面板开着时按在面板外面：只关面板，这一下不交给底下的按钮和画面（右键也一样）。</summary>
+    private void OnPanelDismiss(object sender, PointerRoutedEventArgs e)
+    {
+        e.Handled = true;
+        ClosePanel();
     }
 
     /// <summary>底栏的设置按钮：开着就关，关着就打开上次那一页（第一次是弹幕页）。</summary>
@@ -521,12 +618,7 @@ public sealed partial class PlayerView : UserControl
 
     private void OnTapped(object sender, TappedRoutedEventArgs e)
     {
-        // 面板开着时点画面只是关掉面板。
-        if (PanelOpen)
-        {
-            ClosePanel();
-            return;
-        }
+        // 面板开着时画面被 PanelDismiss 盖住，点不到这里。
         Active();
         Focus(FocusState.Pointer);
         tap.Stop();
@@ -597,7 +689,8 @@ public sealed partial class PlayerView : UserControl
         bool Is(string shortcut) => Shortcut.Parse(shortcut)?.Matches(e.Key, control, alt, shift) == true;
         var repeat = e.KeyStatus.WasKeyDown;
 
-        // 快进键：点一下快进一步，按住是长按快进（默认是同一个键）。左右键不叫出上下栏。
+        // 快捷键都不叫出上下栏：沉浸时按暂停、音量这些，画面上不该冒出控制栏（开面板的键会连栏一起出来）。
+        // 快进键：点一下快进一步，按住是长按快进（默认是同一个键）。
         if (Is(keys.Hold))
         {
             holdSince ??= DateTime.UtcNow;
@@ -610,15 +703,9 @@ public sealed partial class PlayerView : UserControl
             return;
         }
         Command? command = null;
-        var quiet = false;
-        if (Is(keys.Forward))
-        {
-            (command, quiet) = (new Command.SeekSteps(1), true);
-        }
-        else if (Is(keys.Rewind))
-        {
-            (command, quiet) = (new Command.SeekSteps(-1), true);
-        }
+        var volumeStep = 0.0;
+        if (Is(keys.Forward)) command = new Command.SeekSteps(1);
+        else if (Is(keys.Rewind)) command = new Command.SeekSteps(-1);
         else if (repeat && !Is(keys.Louder) && !Is(keys.Quieter))
         {
             // 除了音量，别的键按住不放时只算一次。
@@ -632,8 +719,8 @@ public sealed partial class PlayerView : UserControl
         else if (Is(keys.Faster)) command = new Command.NudgeSpeed(0.1);
         else if (Is(keys.Slower)) command = new Command.NudgeSpeed(-0.1);
         else if (Is(keys.NormalSpeed)) command = new Command.SetSpeed(1.0);
-        else if (Is(keys.Louder)) command = new Command.NudgeVolume(0.05);
-        else if (Is(keys.Quieter)) command = new Command.NudgeVolume(-0.05);
+        else if (Is(keys.Louder)) (command, volumeStep) = (new Command.NudgeVolume(0.05), 0.05);
+        else if (Is(keys.Quieter)) (command, volumeStep) = (new Command.NudgeVolume(-0.05), -0.05);
         else if (Is(keys.Mute)) command = new Command.ToggleMute();
         else if (Is(keys.Danmaku)) command = new Command.ToggleDanmaku();
         else if (Is(keys.Subtitle)) command = new Command.CycleSubtitle();
@@ -649,9 +736,10 @@ public sealed partial class PlayerView : UserControl
         {
             Send(command);
         }
-        if (!quiet)
+        // 沉浸时调音量不叫出上下栏，在画面中间提示一下。
+        if (volumeStep != 0 && !barsShown)
         {
-            Active();
+            ShowVolumeHint(volumeStep);
         }
         e.Handled = true;
     }
@@ -674,6 +762,39 @@ public sealed partial class PlayerView : UserControl
             Send(new Command.SeekSteps(1));
         }
         e.Handled = true;
+    }
+
+    // ——音量提示——
+
+    /// <summary>
+    /// 画面中间的音量提示：停一秒再淡出（0.2 秒），一直按着就一直在。数值先按这一下算好（和引擎一样截在 0～100%），
+    /// 免得新状态到之前闪一下旧的；新状态到了 Update 再按它显示。
+    /// </summary>
+    private void ShowVolumeHint(double step)
+    {
+        if (state is null)
+        {
+            return;
+        }
+        var volume = Math.Clamp(state.Volume + step, 0, 1);
+        ShowVolume((long)Math.Round(volume * 100, MidpointRounding.AwayFromZero));
+        VolumeHint.Opacity = 1;
+        volumeHint.Stop();
+        volumeHint.Start();
+    }
+
+    /// <summary>音量提示里的数值和喇叭的声波：音量 0 不画，一半以下一道，一半以上两道。</summary>
+    private void ShowVolume(long percent)
+    {
+        VolumeHintText.Text = $"{percent}%";
+        VolumeWaveNear.Visibility = percent > 0 ? Visibility.Visible : Visibility.Collapsed;
+        VolumeWaveFar.Visibility = percent >= 50 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void HideVolumeHint()
+    {
+        volumeHint.Stop();
+        VolumeHint.Opacity = 0;
     }
 
     // ——图标——

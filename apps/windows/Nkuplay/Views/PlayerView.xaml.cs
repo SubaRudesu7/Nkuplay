@@ -518,6 +518,7 @@ public sealed partial class PlayerView : UserControl
             return;
         }
         PlacePanel();
+        PanelDismiss.Visibility = Visibility.Visible;
         PanelView.Visibility = Visibility.Visible;
         PanelView.Show(tab);
         PanelButton.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF));
@@ -531,9 +532,17 @@ public sealed partial class PlayerView : UserControl
             return;
         }
         PanelView.Visibility = Visibility.Collapsed;
+        PanelDismiss.Visibility = Visibility.Collapsed;
         PanelButton.ClearValue(BackgroundProperty);
         Active();
         Focus(FocusState.Programmatic);
+    }
+
+    /// <summary>面板开着时按在面板外面：只关面板，这一下不交给底下的按钮和画面（右键也一样）。</summary>
+    private void OnPanelDismiss(object sender, PointerRoutedEventArgs e)
+    {
+        e.Handled = true;
+        ClosePanel();
     }
 
     /// <summary>底栏的设置按钮：开着就关，关着就打开上次那一页（第一次是弹幕页）。</summary>
@@ -602,12 +611,7 @@ public sealed partial class PlayerView : UserControl
 
     private void OnTapped(object sender, TappedRoutedEventArgs e)
     {
-        // 面板开着时点画面只是关掉面板。
-        if (PanelOpen)
-        {
-            ClosePanel();
-            return;
-        }
+        // 面板开着时画面被 PanelDismiss 盖住，点不到这里。
         Active();
         Focus(FocusState.Pointer);
         tap.Stop();

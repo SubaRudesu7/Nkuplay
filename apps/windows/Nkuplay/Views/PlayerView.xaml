@@ -173,6 +173,9 @@
             </StackPanel>
         </Border>
 
+        <!-- 面板开着时垫在面板底下的透明一层，和音量、倍速的弹出层一样：按面板外面任何地方（底栏的按钮也算）只关面板。 -->
+        <Border x:Name="PanelDismiss" Background="Transparent" Visibility="Collapsed" PointerPressed="OnPanelDismiss" />
+
         <!-- 面板：弹幕、字幕、画面、播放、选集、信息。紧贴在底栏设置按钮的正上方，位置见 PlacePanel。 -->
         <views:PlayerPanel x:Name="PanelView" HorizontalAlignment="Right" VerticalAlignment="Bottom"
                            Visibility="Collapsed" PointerEntered="OnBarEntered" PointerExited="OnBarExited" />

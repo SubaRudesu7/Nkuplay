@@ -44,27 +44,43 @@ internal sealed class EngineHost : Listener, IDisposable
     /// <summary>停下引擎：记下看到哪里、关掉播放器。窗口关闭时调用。</summary>
     public void Dispose()
     {
+        stopped = true;
         engine.Stop();
         engine.Dispose();
     }
 
+    /// <summary>引擎停了（窗口已经关了）。</summary>
+    private bool stopped;
+
+    /// <summary>
+    /// 转到 UI 线程去做。引擎停了以后，排在队列里还没轮到的就不做了：那时窗口已经关了，
+    /// 再去更新界面会抛异常，队列里的异常没人接，整个应用会被系统强行结束。
+    /// </summary>
+    private void Post(Action action) => ui.TryEnqueue(() =>
+    {
+        if (!stopped)
+        {
+            action();
+        }
+    });
+
     // ——下面四个在引擎线程上调用，转到 UI 线程再交出去——
 
-    void Listener.State(State state) => ui.TryEnqueue(() =>
+    void Listener.State(State state) => Post(() =>
     {
         State = state;
         StateChanged?.Invoke(state);
     });
 
-    void Listener.Playback(Playback playback) => ui.TryEnqueue(() =>
+    void Listener.Playback(Playback playback) => Post(() =>
     {
         Playback = playback;
         PlaybackAt = DateTime.UtcNow;
         PlaybackChanged?.Invoke(playback);
     });
 
-    void Listener.Effect(Effect effect) => ui.TryEnqueue(() => EffectRequested?.Invoke(effect));
+    void Listener.Effect(Effect effect) => Post(() => EffectRequested?.Invoke(effect));
 
     void Listener.Failed(Command command, CommandError error) =>
-        ui.TryEnqueue(() => CommandFailed?.Invoke(command, error));
+        Post(() => CommandFailed?.Invoke(command, error));
 }

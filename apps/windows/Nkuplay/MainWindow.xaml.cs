@@ -49,6 +49,8 @@ public sealed partial class MainWindow : Window
     private ElementTheme navTheme = ElementTheme.Default;
     /// <summary>现在显示的背景图地址。</summary>
     private string background = "";
+    /// <summary>窗口已经关了：这之后 AppWindow 是空的，排在队列里还没执行的事不能再动窗口。</summary>
+    private bool closed;
 
     public MainWindow()
     {
@@ -115,6 +117,7 @@ public sealed partial class MainWindow : Window
         Player.Attach(engine, this);
         Closed += (_, _) =>
         {
+            closed = true;
             accountWindow?.Close();
             versionWindow?.Close();
             Player.Release();
@@ -555,6 +558,13 @@ public sealed partial class MainWindow : Window
     /// <summary>标题栏右边给系统的窗口按钮留出位置。</summary>
     private void FitCaptionInset()
     {
+        // 关窗口时 AppWindow.Changed 还会把它排进队列，轮到它时窗口已经关了、AppWindow 是空的。
+        // 队列里的事抛异常没人接，整个应用会被系统强行结束：每次关窗口都崩溃，
+        // 系统收集崩溃信息时进程还要在后台留七八秒，exe 被占着编译不了。
+        if (closed)
+        {
+            return;
+        }
         var scale = Root.XamlRoot?.RasterizationScale ?? 1.0;
         // 标题栏收起着又全屏时系统给的是负数，列宽不能是负的（会抛异常闪退）。
         var inset = AppWindow.TitleBar.RightInset / scale;

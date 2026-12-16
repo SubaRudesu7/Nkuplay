@@ -466,21 +466,28 @@ public sealed partial class PlayerView : UserControl
 
     private void OnBarExited(object sender, PointerRoutedEventArgs e) => overBar = false;
 
-    /// <summary>弹出层跟着窗口的深浅（默认跟随系统），不跟着深色的底栏。</summary>
+    /// <summary>
+    /// 弹出层跟着窗口的深浅（默认跟随系统），不跟着深色的底栏。倍速菜单和右键菜单挂在底栏外面，本来就跟着窗口；
+    /// 音量胶囊挂在底栏的音量按钮上：这时外框已经做好了，换外框的样式不起作用，所以把深浅直接设在内容上。
+    /// </summary>
     private void OnFlyoutOpening(object? sender, object e)
     {
         openFlyouts++;
-        var theme = (window?.Content as FrameworkElement)?.ActualTheme ?? ElementTheme.Default;
-        switch (sender)
+        if (sender is Flyout { Content: FrameworkElement content })
         {
-            case MenuFlyout menu:
-                menu.MenuFlyoutPresenterStyle = new Style(typeof(MenuFlyoutPresenter)) { Setters = { new Setter(RequestedThemeProperty, theme) } };
-                break;
-            case Flyout { Content: FrameworkElement content }:
-                // 换外框的样式不起作用（外框已经做好了），音量胶囊也有自己的外框样式：直接设在内容上，颜色按它取。
-                content.RequestedTheme = theme;
-                break;
+            content.RequestedTheme = (window?.Content as FrameworkElement)?.ActualTheme ?? ElementTheme.Default;
         }
+    }
+
+    /// <summary>倍速按钮：把替身挪到按钮的位置、大小一样，再在替身上打开菜单（为什么见 XAML 里 SpeedAnchor）。</summary>
+    private void OnSpeed(object sender, RoutedEventArgs e)
+    {
+        var at = Speed.TransformToVisual(Root).TransformPoint(default);
+        SpeedAnchor.Margin = new Thickness(at.X, at.Y, 0, 0);
+        SpeedAnchor.Width = Speed.ActualWidth;
+        SpeedAnchor.Height = Speed.ActualHeight;
+        SpeedAnchor.UpdateLayout();
+        SpeedMenu.ShowAt(SpeedAnchor);
     }
 
     private void OnFlyoutClosed(object? sender, object e)

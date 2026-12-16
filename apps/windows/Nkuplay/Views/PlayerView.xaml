@@ -96,12 +96,9 @@
                     <Button x:Name="DanmakuIcon" Style="{StaticResource BarButton}" Click="OnToggleDanmaku" ToolTipService.ToolTip="弹幕" />
                     <ToggleSwitch x:Name="DanmakuSwitch" OnContent="" OffContent="" MinWidth="0" Width="44"
                                   AllowFocusOnInteraction="False" IsTabStop="False" Toggled="OnDanmakuSwitched" />
+                    <!-- 倍速菜单不挂在按钮上，挂在底栏外面的 SpeedAnchor 上（见那里的说明）。 -->
                     <DropDownButton x:Name="Speed" Background="Transparent" BorderThickness="0" FontWeight="Bold" Height="34"
-                                    AllowFocusOnInteraction="False" IsTabStop="False" Margin="6,0,0,0">
-                        <DropDownButton.Flyout>
-                            <MenuFlyout x:Name="SpeedMenu" Placement="Top" Opening="OnFlyoutOpening" Closed="OnFlyoutClosed" />
-                        </DropDownButton.Flyout>
-                    </DropDownButton>
+                                    AllowFocusOnInteraction="False" IsTabStop="False" Margin="6,0,0,0" Click="OnSpeed" />
                     <Button x:Name="PanelButton" Style="{StaticResource BarButton}" Click="OnPanelButton"
                             ToolTipService.ToolTip="设置" AutomationProperties.Name="播放设置" />
                     <Button x:Name="Volume" Style="{StaticResource BarButton}" ToolTipService.ToolTip="音量">
@@ -147,6 +144,15 @@
                 </StackPanel>
             </Grid>
         </Grid>
+
+        <!-- 倍速菜单（定稿 light-speed.png / dark-speed.png，系统默认的样子）：菜单的深浅跟着它挂的元素走，
+             底栏写死了深色，挂在倍速按钮上浅色时也是深色。所以挂在这个看不见的替身上，打开前把它挪到倍速按钮
+             的位置、大小一样，菜单就照样出在按钮正上方，深浅跟着窗口。 -->
+        <Border x:Name="SpeedAnchor" HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False">
+            <FlyoutBase.AttachedFlyout>
+                <MenuFlyout x:Name="SpeedMenu" Placement="Top" Opening="OnFlyoutOpening" Closed="OnFlyoutClosed" />
+            </FlyoutBase.AttachedFlyout>
+        </Border>
 
         <!-- 片头片尾：左下角“跳过片头 到 2:09”。 -->
         <Button x:Name="SkipButton" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="24,0,0,120"

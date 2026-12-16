@@ -55,6 +55,10 @@ public sealed partial class PlayerView : UserControl
     /// <summary>按状态更新控件时，控件的变化不当成用户的操作。</summary>
     private bool updating;
 
+    /// <summary>沉浸时调音量，画面中间的音量提示停留多久（之后 0.2 秒淡出）。</summary>
+    private static readonly TimeSpan VolumeHintStay = TimeSpan.FromSeconds(1);
+    private readonly DispatcherTimer volumeHint = new();
+
     public PlayerView()
     {
         InitializeComponent();
@@ -119,8 +123,13 @@ public sealed partial class PlayerView : UserControl
 
         RegisterPropertyChangedCallback(VisibilityProperty, (_, _) => OnShownChanged());
         PanelView.CloseRequested += ClosePanel;
-        // 面板不要高过画面：上面留出顶栏，下面在底栏上面。
-        Root.SizeChanged += (_, _) => PanelView.MaxHeight = Math.Max(200, Root.ActualHeight - 132 - 64);
+        Root.SizeChanged += (_, _) => PlacePanel();
+        BottomBar.SizeChanged += (_, _) => PlacePanel();
+
+        // 音量胶囊的投影：大约 0 12 32 #0006，照着圆角底色的形状。
+        Shadows.Drop(VolumeShadow, VolumeBack, 32, 12, 0.4f);
+        volumeHint.Interval = VolumeHintStay;
+        volumeHint.Tick += (_, _) => HideVolumeHint();
     }
 
     /// <summary>拖动窗口用的区域：顶栏空着的地方。</summary>
@@ -167,7 +176,8 @@ public sealed partial class PlayerView : UserControl
             item.IsChecked = (double)item.Tag == state.Speed;
         }
         VolumeSlider.Value = state.Volume;
-        VolumeText.Text = $"{state.VolumePercent}";
+        VolumeText.Text = $"{state.VolumePercent}%";
+        ShowVolume(state.VolumePercent);
         Volume.Content = Icon(state.Muted ? "mute" : "volume", 22);
 
         SkipButton.Visibility = state.SkipShown ? Visibility.Visible : Visibility.Collapsed;
@@ -210,6 +220,7 @@ public sealed partial class PlayerView : UserControl
             }
             DetachVideo();
             ClosePanel();
+            HideVolumeHint();
         }
     }
 
@@ -460,14 +471,14 @@ public sealed partial class PlayerView : UserControl
     {
         openFlyouts++;
         var theme = (window?.Content as FrameworkElement)?.ActualTheme ?? ElementTheme.Default;
-        var style = (Type type) => new Style(type) { Setters = { new Setter(RequestedThemeProperty, theme) } };
         switch (sender)
         {
             case MenuFlyout menu:
-                menu.MenuFlyoutPresenterStyle = style(typeof(MenuFlyoutPresenter));
+                menu.MenuFlyoutPresenterStyle = new Style(typeof(MenuFlyoutPresenter)) { Setters = { new Setter(RequestedThemeProperty, theme) } };
                 break;
-            case Flyout flyout:
-                flyout.FlyoutPresenterStyle = style(typeof(FlyoutPresenter));
+            case Flyout { Content: FrameworkElement content }:
+                // 换外框的样式不起作用（外框已经做好了），音量胶囊也有自己的外框样式：直接设在内容上，颜色按它取。
+                content.RequestedTheme = theme;
                 break;
         }
     }
@@ -483,6 +494,21 @@ public sealed partial class PlayerView : UserControl
 
     private bool PanelOpen => PanelView.Visibility == Visibility.Visible;
 
+    /// <summary>
+    /// 面板紧贴在设置按钮正上方（定稿 light-panel-hug.png）：底边离按钮 8，右边和底栏右端一齐（离窗口 24），
+    /// 会盖住进度条最右边一段；最高到顶栏下面。窗口、底栏大小变了重新算。
+    /// </summary>
+    private void PlacePanel()
+    {
+        if (Root.ActualHeight <= 0 || PanelButton.ActualHeight <= 0)
+        {
+            return;
+        }
+        var top = PanelButton.TransformToVisual(Root).TransformPoint(default).Y;
+        PanelView.Margin = new Thickness(0, 0, 24, Math.Max(0, Root.ActualHeight - top + 8));
+        PanelView.MaxHeight = Math.Max(200, top - 8 - TopBar.ActualHeight);
+    }
+
     /// <summary>打开面板的一页；已经开着这一页就关掉。</summary>
     private void TogglePanel(PanelTab tab)
     {
@@ -491,6 +517,7 @@ public sealed partial class PlayerView : UserControl
             ClosePanel();
             return;
         }
+        PlacePanel();
         PanelView.Visibility = Visibility.Visible;
         PanelView.Show(tab);
         PanelButton.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF));
@@ -665,6 +692,7 @@ public sealed partial class PlayerView : UserControl
             return;
         }
         Command? command = null;
+        var volumeStep = 0.0;
         if (Is(keys.Forward)) command = new Command.SeekSteps(1);
         else if (Is(keys.Rewind)) command = new Command.SeekSteps(-1);
         else if (repeat && !Is(keys.Louder) && !Is(keys.Quieter))
@@ -680,8 +708,8 @@ public sealed partial class PlayerView : UserControl
         else if (Is(keys.Faster)) command = new Command.NudgeSpeed(0.1);
         else if (Is(keys.Slower)) command = new Command.NudgeSpeed(-0.1);
         else if (Is(keys.NormalSpeed)) command = new Command.SetSpeed(1.0);
-        else if (Is(keys.Louder)) command = new Command.NudgeVolume(0.05);
-        else if (Is(keys.Quieter)) command = new Command.NudgeVolume(-0.05);
+        else if (Is(keys.Louder)) (command, volumeStep) = (new Command.NudgeVolume(0.05), 0.05);
+        else if (Is(keys.Quieter)) (command, volumeStep) = (new Command.NudgeVolume(-0.05), -0.05);
         else if (Is(keys.Mute)) command = new Command.ToggleMute();
         else if (Is(keys.Danmaku)) command = new Command.ToggleDanmaku();
         else if (Is(keys.Subtitle)) command = new Command.CycleSubtitle();
@@ -696,6 +724,11 @@ public sealed partial class PlayerView : UserControl
         if (command is not null)
         {
             Send(command);
+        }
+        // 沉浸时调音量不叫出上下栏，在画面中间提示一下。
+        if (volumeStep != 0 && !barsShown)
+        {
+            ShowVolumeHint(volumeStep);
         }
         e.Handled = true;
     }
@@ -718,6 +751,39 @@ public sealed partial class PlayerView : UserControl
             Send(new Command.SeekSteps(1));
         }
         e.Handled = true;
+    }
+
+    // ——音量提示——
+
+    /// <summary>
+    /// 画面中间的音量提示：停一秒再淡出（0.2 秒），一直按着就一直在。数值先按这一下算好（和引擎一样截在 0～100%），
+    /// 免得新状态到之前闪一下旧的；新状态到了 Update 再按它显示。
+    /// </summary>
+    private void ShowVolumeHint(double step)
+    {
+        if (state is null)
+        {
+            return;
+        }
+        var volume = Math.Clamp(state.Volume + step, 0, 1);
+        ShowVolume((long)Math.Round(volume * 100, MidpointRounding.AwayFromZero));
+        VolumeHint.Opacity = 1;
+        volumeHint.Stop();
+        volumeHint.Start();
+    }
+
+    /// <summary>音量提示里的数值和喇叭的声波：音量 0 不画，一半以下一道，一半以上两道。</summary>
+    private void ShowVolume(long percent)
+    {
+        VolumeHintText.Text = $"{percent}%";
+        VolumeWaveNear.Visibility = percent > 0 ? Visibility.Visible : Visibility.Collapsed;
+        VolumeWaveFar.Visibility = percent >= 50 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void HideVolumeHint()
+    {
+        volumeHint.Stop();
+        VolumeHint.Opacity = 0;
     }
 
     // ——图标——

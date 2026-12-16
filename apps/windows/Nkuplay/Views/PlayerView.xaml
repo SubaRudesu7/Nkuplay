@@ -6,6 +6,24 @@
     xmlns:views="using:Nkuplay.Views"
     IsTabStop="True">
 
+    <UserControl.Resources>
+        <!-- 音量弹出层的外框只剩内容：胶囊自己画底色、边和投影（定稿 design/player/light-vol.png）。
+             默认外框有最小宽度、内边距，还会把内容放进会裁掉投影的滚动框，默认投影是方角的，都不要。 -->
+        <Style x:Key="BareFlyout" TargetType="FlyoutPresenter">
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="IsDefaultShadowEnabled" Value="False" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="FlyoutPresenter">
+                        <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" />
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+
     <Grid x:Name="Root" Background="Black" PointerMoved="OnPointerMoved">
         <!-- 画面：libmpv 在它自己的线程上画进这个面板，弹幕也画在画面上。 -->
         <SwapChainPanel x:Name="Video" SizeChanged="OnVideoSizeChanged" />
@@ -88,13 +106,40 @@
                             ToolTipService.ToolTip="设置" AutomationProperties.Name="播放设置" />
                     <Button x:Name="Volume" Style="{StaticResource BarButton}" ToolTipService.ToolTip="音量">
                         <Button.Flyout>
-                            <Flyout x:Name="VolumeFlyout" Placement="Top" Opening="OnFlyoutOpening" Closed="OnFlyoutClosed">
-                                <StackPanel Spacing="6" Width="44" HorizontalAlignment="Center">
-                                    <TextBlock x:Name="VolumeText" FontSize="12" HorizontalAlignment="Center" />
-                                    <Slider x:Name="VolumeSlider" Orientation="Vertical" Height="120" Minimum="0" Maximum="1"
-                                            StepFrequency="0.01" HorizontalAlignment="Center" IsThumbToolTipEnabled="False"
-                                            ValueChanged="OnVolumeChanged" />
-                                </StackPanel>
+                            <!-- 44×168 的胶囊：上面数值，下面竖着的滑块。深浅跟着窗口（打开时设上，见 OnFlyoutOpening），
+                                 不跟着深色的底栏。 -->
+                            <Flyout x:Name="VolumeFlyout" Placement="Top" FlyoutPresenterStyle="{StaticResource BareFlyout}"
+                                    Opening="OnFlyoutOpening" Closed="OnFlyoutClosed">
+                                <Grid Width="44" Height="168">
+                                    <Grid.Resources>
+                                        <ResourceDictionary>
+                                            <ResourceDictionary.ThemeDictionaries>
+                                                <ResourceDictionary x:Key="Light">
+                                                    <SolidColorBrush x:Key="VolumeFill" Color="#FFF3F3F3" />
+                                                    <SolidColorBrush x:Key="VolumeRim" Color="#FFE4E4E4" />
+                                                    <SolidColorBrush x:Key="VolumeNumber" Color="#FF6A6A6A" />
+                                                </ResourceDictionary>
+                                                <ResourceDictionary x:Key="Dark">
+                                                    <SolidColorBrush x:Key="VolumeFill" Color="#FF1C1C1C" />
+                                                    <SolidColorBrush x:Key="VolumeRim" Color="#14FFFFFF" />
+                                                    <SolidColorBrush x:Key="VolumeNumber" Color="#C4FFFFFF" />
+                                                </ResourceDictionary>
+                                            </ResourceDictionary.ThemeDictionaries>
+                                        </ResourceDictionary>
+                                    </Grid.Resources>
+                                    <!-- 投影画在这一格上，形状照着下面的圆角底色（见构造函数）。 -->
+                                    <Border x:Name="VolumeShadow" />
+                                    <Rectangle x:Name="VolumeBack" RadiusX="22" RadiusY="22" Fill="{ThemeResource VolumeFill}" />
+                                    <Border CornerRadius="22" BorderThickness="1" BorderBrush="{ThemeResource VolumeRim}" Padding="0,12">
+                                        <StackPanel Spacing="8">
+                                            <TextBlock x:Name="VolumeText" FontSize="12" Height="18" HorizontalAlignment="Center"
+                                                       Foreground="{ThemeResource VolumeNumber}" />
+                                            <Slider x:Name="VolumeSlider" Orientation="Vertical" Height="116" Minimum="0" Maximum="1"
+                                                    StepFrequency="0.01" HorizontalAlignment="Center" IsThumbToolTipEnabled="False"
+                                                    ValueChanged="OnVolumeChanged" />
+                                        </StackPanel>
+                                    </Border>
+                                </Grid>
                             </Flyout>
                         </Button.Flyout>
                     </Button>
@@ -128,9 +173,33 @@
             </StackPanel>
         </Border>
 
-        <!-- 右下角的面板：弹幕、字幕、画面、播放、选集、信息。 -->
-        <views:PlayerPanel x:Name="PanelView" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,24,132"
+        <!-- 面板：弹幕、字幕、画面、播放、选集、信息。紧贴在底栏设置按钮的正上方，位置见 PlacePanel。 -->
+        <views:PlayerPanel x:Name="PanelView" HorizontalAlignment="Right" VerticalAlignment="Bottom"
                            Visibility="Collapsed" PointerEntered="OnBarEntered" PointerExited="OnBarExited" />
+
+        <!-- 沉浸时按快捷键调音量：画面正中间的音量提示（定稿 design/player/light-volhint.png）。
+             画面取不到，不做模糊，用半透明的暗色。喇叭照 volhint2.js 的 speaker()（viewBox 3 3 18 18，这里坐标都减了 3）。 -->
+        <Border x:Name="VolumeHint" HorizontalAlignment="Center" VerticalAlignment="Center" Height="56" CornerRadius="28"
+                Padding="20,0,24,0" Background="#8C000000" Opacity="0" IsHitTestVisible="False">
+            <Border.OpacityTransition>
+                <ScalarTransition Duration="0:0:0.2" />
+            </Border.OpacityTransition>
+            <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                <Viewbox Width="28" Height="28">
+                    <Canvas Width="18" Height="18">
+                        <Path Fill="White" Stroke="White" StrokeThickness="1" StrokeLineJoin="Round"
+                              Data="M1,6.5 a1,1 0 0 1 1,-1 h2.5 l4.6,-3.7 a0.6,0.6 0 0 1 0.9,0.5 v13.4 a0.6,0.6 0 0 1 -0.9,0.5 L4.5,12.5 H2 a1,1 0 0 1 -1,-1 z" />
+                        <!-- 声波：音量 0 不画，一半以下一道，一半以上两道。 -->
+                        <Path x:Name="VolumeWaveNear" Stroke="White" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                              Data="M13,6 a4.2,4.2 0 0 1 0,6" />
+                        <Path x:Name="VolumeWaveFar" Stroke="White" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                              Data="M15.8,3.4 a8,8 0 0 1 0,11.2" />
+                    </Canvas>
+                </Viewbox>
+                <TextBlock x:Name="VolumeHintText" FontSize="22" FontWeight="SemiBold" Foreground="White"
+                           FontFamily="Segoe UI Variable Display" VerticalAlignment="Center" />
+            </StackPanel>
+        </Border>
 
         <!-- 按住长按快进时，画面中间偏上提示一下。 -->
         <Border x:Name="FastToast" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,72,0,0"

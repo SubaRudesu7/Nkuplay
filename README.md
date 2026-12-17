@@ -6,8 +6,6 @@
 
 多平台原生界面 · 弹幕系统 · Bangumi 同步
 
-[下载](https://github.com/SubaRudesu7/Nkuplay/releases/latest)
-
 </div>
 
 ---
@@ -35,19 +33,29 @@
 - [ ] 番剧下载
 - [ ] 番剧商店
 - [ ] 支持 Anime4K 超分
-- [ ] Android版
-- [ ] ios版
+- [x] Android 版
+- [ ] iOS 版
 
 ## 安装
 
 到 [Releases](https://github.com/SubaRudesu7/Nkuplay/releases/latest) 下载：
+
+**Windows**
 
 - **安装包** `Nkuplay-<版本>-win-x64-setup.exe`：装到 `%LOCALAPPDATA%\Programs\Nkuplay`，不需要管理员权限。
 - **便携版** `Nkuplay-<版本>-win-x64.zip`：解压后运行 `Nkuplay\Nkuplay.exe`。
 
 不需要另外安装 .NET。系统要求：Windows 10 2004（19041）或更高版本，64 位。
 
+**Android**
+
+- `Nkuplay-<版本>-android-arm64.apk`：下载到手机上直接安装。
+
+系统要求：Android 12 或更高版本，arm64。
+
 ## 从源码构建
+
+### Windows
 
 需要：
 
@@ -73,13 +81,42 @@ target\windows\Release\Nkuplay.exe
 
 构建时会先编译 Rust 引擎、生成 C# 绑定，再编译界面。
 
+### Android
+
+需要：
+
+- [Rust](https://rustup.rs/) 和 Android 的编译目标：
+
+  ```powershell
+  rustup target add aarch64-linux-android x86_64-linux-android
+  ```
+
+- [cargo-ndk](https://github.com/bbqsrc/cargo-ndk) `4.1.2`：
+
+  ```powershell
+  cargo install cargo-ndk --version 4.1.2 --locked
+  ```
+
+- Android SDK，以及 NDK `29.0.14206865`
+- JDK 21
+
+在 `apps\android` 下构建：
+
+```powershell
+.\gradlew.bat :app:assembleDebug
+```
+
+构建时会先用 cargo-ndk 编译 Rust 引擎、生成 Kotlin 绑定、下载 [media-kit](https://github.com/media-kit/libmpv-android-video-build) 编好的 libmpv，再编译界面。APK 在 `apps\android\app\build\outputs\apk\debug\`。
+
+### 接口凭证和测试
+
 **可选的接口凭证**（构建时从环境变量读取，没有也能构建，对应功能关闭）：
 
 | 环境变量 | 用途 |
 |---|---|
 | `DANDANPLAY_APP_ID`、`DANDANPLAY_APP_SECRET` | 弹弹play：识别剧集、弹幕、番剧资料 |
-| `BANGUMI_APP_ID`、`BANGUMI_APP_SECRET` | Bangumi 浏览器授权登录（令牌登录不需要） |
-| `BANGUMI_ANDROID_APP_ID`、`BANGUMI_ANDROID_APP_SECRET` | 安卓版的 Bangumi 浏览器授权登录（另注册的应用，回调 `nkuplay://callback`） |
+| `BANGUMI_APP_ID`、`BANGUMI_APP_SECRET` | Windows 版的 Bangumi 浏览器授权登录（令牌登录不需要） |
+| `BANGUMI_ANDROID_APP_ID`、`BANGUMI_ANDROID_APP_SECRET` | Android 版的 Bangumi 浏览器授权登录（另注册的应用，回调 `nkuplay://callback`） |
 | `NKUPLAY_TMDB_KEY` | TMDB 剧照 |
 
 测试：
@@ -90,7 +127,7 @@ cargo test --workspace
 
 ### 项目结构
 
-Rust 写的引擎通过 [UniFFI](https://github.com/mozilla/uniffi-rs) 导出给各平台的原生界面，目前只有 Windows（WinUI 3 + C#）。
+Rust 写的引擎通过 [UniFFI](https://github.com/mozilla/uniffi-rs) 导出给各平台的原生界面，目前有 Windows（WinUI 3 + C#）和 Android（Kotlin + Jetpack Compose）。
 
 | 位置 | 内容 |
 |---|---|
@@ -102,11 +139,14 @@ Rust 写的引擎通过 [UniFFI](https://github.com/mozilla/uniffi-rs) 导出给
 | `crates/nkuplay-bangumi` | Bangumi 客户端 |
 | `crates/nkuplay-net` | 网络请求（设置里的代理端口，默认直连）和网络诊断 |
 | `crates/nkuplay-ffi` | 给各平台界面的接口 |
+| `crates/nkuplay-bindgen` | 生成 Kotlin 绑定（C# 的用 uniffi-bindgen-cs） |
 | `apps/windows` | Windows 界面 |
+| `apps/android` | Android 界面 |
 
 ## 致谢
 
 - [mpv](https://mpv.io/)：播放内核（libmpv，LGPL）
+- [media-kit](https://github.com/media-kit/libmpv-android-video-build)：Android 版用的 libmpv（LGPL）
 - [弹弹play](https://www.dandanplay.com/)：剧集识别、弹幕和番剧资料
 - [Bangumi 番组计划](https://bgm.tv/)：观看记录同步
 - [bangumi-data](https://github.com/bangumi-data/bangumi-data)：播出时间（CC BY 4.0）

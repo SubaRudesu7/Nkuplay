@@ -632,7 +632,7 @@ choice! {
 choice! {
     /// 顶栏能放的页面。
     pub enum Page {
-        Home => ("Home", "首页"),
+        Home => ("Home", "主页"),
         Library => ("Library", "媒体库"),
         Schedule => ("Schedule", "新番时间表"),
     }

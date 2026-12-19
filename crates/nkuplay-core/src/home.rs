@@ -1,12 +1,25 @@
-//! 首页：大卡轮播媒体库里的番（剧照、海报、开播日期、话数、简介），右边和下面是继续播放
+//! 首页：大卡轮播本季新番的推荐（怎么挑见 [`crate::recommend`]），右边两张卡和下面是继续播放
 //! （最近看的在前，每部番一条；看的时候写成“今天 20:00”“11月24日”），每条可以标记看完或从首页拿掉。
+//! 继续播放不够两部时，右边空着的卡也放推荐。
 
-use crate::details;
-use crate::{NkuplayEngine, unix_now};
+use crate::recommend::{self, Candidate, Owned};
+use crate::shin::{Entry, Season};
+use crate::{Arrival, NkuplayEngine, details, library_page, poster, unix_now};
 use chrono::{DateTime, Datelike, FixedOffset, Utc};
-use nkuplay_protocol::{CommandError, HeroDot, HomeShow, MediaSource, Series};
+use nkuplay_dandanplay::BangumiDetails;
+use nkuplay_protocol::{CommandError, HeroDot, HomeShow, MediaSource};
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::Arc;
 
+/// 大卡轮播几部推荐。
+const HERO_PICKS: usize = 6;
+/// 右边两张卡最多放几部推荐。
+const SIDE_PICKS: usize = 2;
+/// 挑推荐前，最多为几部本季新番取详情（按评分从高到低）。
+const CANDIDATE_DETAILS: usize = 30;
+/// 口味最多看媒体库里的几部番（继续观看里的在前）。
+const TASTE_LIMIT: usize = 30;
 /// 找一部番的剧照时最多看前几集。
 const STILL_EPISODES: u32 = 24;
 
@@ -24,6 +37,11 @@ pub(crate) fn when_text(at: DateTime<FixedOffset>, now: DateTime<FixedOffset>) -
     }
 }
 
+/// 海报墙的合并键 `anime:<编号>` 里的作品编号；没认出的番（按名字合并的）为空。
+fn anime_of_key(key: &str) -> Option<i64> {
+    key.strip_prefix("anime:")?.parse().ok()
+}
+
 impl NkuplayEngine {
     /// Unix 秒 `at` 按本机时区写成 [`when_text`]；没记下（0）时为空。
     pub(crate) fn when_of(&self, at: u64) -> String {
@@ -38,55 +56,197 @@ impl NkuplayEngine {
         when_text(at.with_timezone(&offset), now.with_timezone(&offset))
     }
 
-    /// 大卡轮播的番：媒体库里的（不含隐藏的），按媒体库的排序。
-    pub(crate) fn home_shows(&mut self) -> Vec<HomeShow> {
-        let mut series: Vec<Series> = self.state.series.clone();
-        self.sort_series(&mut series);
-        series
+    /// 该挑推荐了就挑：首页出现过、有新番列表、还没挑过。先用缓存里有的挑出来放上去，不等详情
+    /// （用户 12-19：没抓到东西时不要空白；没有剧照的卡是虚化的海报）。要看的详情（评分最高的本季新番、
+    /// 口味要用的媒体库里的番）没缓存的，再在后台取一遍（只取详情）；取到了补上资料和剧照，挑中的不变，
+    /// 下次启动挑的时候口味就全了。
+    pub(crate) fn want_picks(&mut self) {
+        if !self.home_loaded || self.season.is_none() || self.picks.is_some() {
+            return;
+        }
+        self.choose_picks();
+        if self.picks_loading || !self.details_source.available() {
+            return;
+        }
+        let missing: Vec<i64> = self
+            .pick_wanted()
             .into_iter()
-            .enumerate()
-            .map(|(index, series)| {
-                let anime_id = self.anime_of_series(series.id);
-                let info = anime_id
-                    .and_then(|id| self.details_source.cached(id))
-                    .and_then(|info| info.details);
-                let still = anime_id.and_then(|id| self.series_still(id, series.episodes));
-                HomeShow {
-                    id: index as i64 + 1,
-                    series_id: series.id,
-                    title: series.title.clone(),
-                    has_still: still.is_some(),
-                    still: still.map_or_else(|| MediaSource::new(String::new()), MediaSource::file),
-                    poster: series.poster.clone(),
-                    has_poster: series.has_poster,
-                    premiere: info
-                        .as_ref()
-                        .map(details::premiere_text)
-                        .unwrap_or_default(),
-                    episode_count: info
-                        .as_ref()
-                        .map_or(0, |info| details::episode_count(info) as i64),
-                    kind: info
-                        .as_ref()
-                        .map(|info| info.type_description.clone())
-                        .unwrap_or_default(),
-                    summary: info.as_ref().map(details::summary).unwrap_or_default(),
-                }
-            })
+            .filter(|id| self.details_source.cached(*id).is_none())
+            .collect();
+        if missing.is_empty() {
+            return;
+        }
+        self.picks_loading = true;
+        let source = Arc::clone(&self.details_source);
+        self.in_background(move || {
+            // 取不到的不管，当作没有详情。
+            for id in missing {
+                let _ = source.prefetch(id);
+            }
+            Arrival::PickDetails
+        });
+    }
+
+    /// 挑推荐要看详情的作品：本季新番里评分最高的几部（已经有的除外），和口味要用的媒体库里的番。
+    fn pick_wanted(&self) -> Vec<i64> {
+        let owned = self.owned_ids();
+        let mut rated: Vec<&Entry> = self
+            .season
+            .iter()
+            .flat_map(|season| &season.anime)
+            .filter(|anime| anime.rating > 0.0 && !owned.contains(&anime.id))
+            .collect();
+        rated.sort_by(|a, b| b.rating.total_cmp(&a.rating));
+        rated
+            .into_iter()
+            .take(CANDIDATE_DETAILS)
+            .map(|anime| anime.id)
+            .chain(self.taste_ids().into_iter().map(|(id, _)| id))
             .collect()
     }
 
-    /// 媒体库里编号为 `id` 的番是弹弹play 的哪部作品；没认出时为空。
-    fn anime_of_series(&self, id: i64) -> Option<i64> {
-        let item = usize::try_from(id - 1)
-            .ok()
-            .and_then(|at| self.shelf.get(at))?;
-        item.key.strip_prefix("anime:")?.parse().ok()
+    /// 用户已经有的番的作品编号：媒体库（含隐藏的）和继续观看里认出的。
+    fn owned_ids(&self) -> HashSet<i64> {
+        self.shelf
+            .iter()
+            .chain(&self.hidden_shelf)
+            .filter_map(|item| anime_of_key(&item.key))
+            .chain(
+                self.library
+                    .watching()
+                    .into_iter()
+                    .filter_map(|recent| self.library.anime_of(recent)),
+            )
+            .collect()
     }
 
-    /// 一部番的一张剧照，只看缓存：从第一集往后找，第一张有的。查过的记下。
-    fn series_still(&mut self, anime_id: i64, episodes: i64) -> Option<PathBuf> {
-        if let Some(known) = self.series_stills.get(&anime_id) {
+    /// 口味要看的番和分量：继续观看里的（看过，分量 2）在前，再是媒体库里的（看过的 2、没看过的 1），
+    /// 最多 [`TASTE_LIMIT`] 部。
+    fn taste_ids(&self) -> Vec<(i64, f64)> {
+        let mut seen = HashSet::new();
+        let watching = self
+            .library
+            .watching()
+            .into_iter()
+            .filter_map(|recent| self.library.anime_of(recent))
+            .map(|id| (id, 2.0));
+        let shelf = self
+            .shelf
+            .iter()
+            .chain(&self.hidden_shelf)
+            .filter_map(|item| {
+                let id = anime_of_key(&item.key)?;
+                let watched = library_page::watch_of(item, &self.library.progress).up_to > 0;
+                Some((id, if watched { 2.0 } else { 1.0 }))
+            });
+        watching
+            .chain(shelf)
+            .filter(|(id, _)| seen.insert(*id))
+            .take(TASTE_LIMIT)
+            .collect()
+    }
+
+    /// 挑推荐（只看缓存里的详情），放进界面状态，再在后台为挑中的取剧照。
+    pub(crate) fn choose_picks(&mut self) {
+        let Some(season) = &self.season else {
+            return;
+        };
+        let picks = self.picks_from(season);
+        self.picks = Some(picks);
+        self.pick_cards.clear();
+        self.want_pick_stills();
+        self.publish_hero();
+    }
+
+    fn picks_from(&self, season: &Season) -> Vec<i64> {
+        // 列表里一部都没有评分（以前的缓存，重新取又还没取到）：当作分数一样来挑，不让首页空着；
+        // 带评分的列表到了会重挑（见 `take_season`）。
+        let unrated = season.unrated();
+        let infos: HashMap<i64, BangumiDetails> = season
+            .anime
+            .iter()
+            .filter(|anime| unrated || anime.rating > 0.0)
+            .filter_map(|anime| Some((anime.id, self.details_source.cached(anime.id)?.details?)))
+            .collect();
+        let tastes: Vec<(BangumiDetails, f64)> = self
+            .taste_ids()
+            .into_iter()
+            .filter_map(|(id, weight)| Some((self.details_source.cached(id)?.details?, weight)))
+            .collect();
+        let titles = self
+            .shelf
+            .iter()
+            .chain(&self.hidden_shelf)
+            .map(|item| item.title.clone())
+            .chain(
+                self.library
+                    .watching()
+                    .into_iter()
+                    .map(|recent| recent.title.clone()),
+            )
+            .collect();
+        let owned = Owned {
+            ids: self.owned_ids(),
+            titles,
+            tastes: tastes
+                .iter()
+                .map(|(details, weight)| (details, *weight))
+                .collect(),
+        };
+        let candidates: Vec<Candidate> = season
+            .anime
+            .iter()
+            .map(|anime| Candidate {
+                id: anime.id,
+                title: &anime.title,
+                rating: if unrated {
+                    recommend::MIN_RATING
+                } else {
+                    anime.rating
+                },
+                details: infos.get(&anime.id),
+            })
+            .collect();
+        recommend::pick(&candidates, &owned, self.seed, HERO_PICKS + SIDE_PICKS)
+    }
+
+    /// 挑中的推荐还没有剧照的：详情里有 TMDB 编号，就在后台取第一集的一张。
+    pub(crate) fn want_pick_stills(&mut self) {
+        if !self.stills.available() {
+            return;
+        }
+        let wanted: Vec<(i64, u32)> = self
+            .picks
+            .clone()
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|id| {
+                let episodes = self
+                    .details_source
+                    .cached(id)
+                    .and_then(|info| info.details)
+                    .map_or(0, |details| details::episode_count(&details) as i64);
+                if self.pick_still(id, episodes).is_some() {
+                    return None;
+                }
+                self.tmdb_of(id)
+            })
+            .collect();
+        if wanted.is_empty() {
+            return;
+        }
+        let stills = Arc::clone(&self.stills);
+        self.in_background(move || {
+            for (tv, season) in wanted {
+                let _ = stills.fetch(tv, season, 1, 1);
+            }
+            Arrival::HomeStills
+        });
+    }
+
+    /// 一部推荐的一张剧照，只看缓存：从第一集往后找，第一张有的。查过的记下。
+    fn pick_still(&mut self, anime_id: i64, episodes: i64) -> Option<PathBuf> {
+        if let Some(known) = self.pick_stills.get(&anime_id) {
             return known.clone();
         }
         let last = u32::try_from(episodes)
@@ -96,38 +256,83 @@ impl NkuplayEngine {
             (1..=last)
                 .find_map(|episode| self.stills.cached(tv, season, episode).into_iter().next())
         });
-        self.series_stills.insert(anime_id, found.clone());
+        self.pick_stills.insert(anime_id, found.clone());
         found
     }
 
-    /// 大卡还没有剧照的番：详情已经缓存过的，要第一集的一张剧照（`load_home` 在后台取）。
-    pub(crate) fn wanted_series_stills(&mut self) -> Vec<(i64, u32, u32)> {
-        let shows: Vec<(i64, i64)> = self
-            .state
-            .series
-            .iter()
-            .filter_map(|series| Some((self.anime_of_series(series.id)?, series.episodes)))
-            .collect();
-        let mut wanted = Vec::new();
-        for (anime_id, episodes) in shows {
-            if self.series_still(anime_id, episodes).is_none()
-                && let Some((tv, season)) = self.tmdb_of(anime_id)
-            {
-                wanted.push((tv, season, 1));
-            }
+    /// 推荐 `anime_id` 的卡，编号是 `id`：番名和海报用新番列表里的；开播日期、话数、类别、简介看缓存里的详情；
+    /// 剧照看缓存里的 TMDB 剧照（没有时界面用虚化的海报）。
+    fn pick_card(&mut self, id: i64, anime_id: i64) -> HomeShow {
+        if let Some(card) = self.pick_cards.get(&anime_id) {
+            return HomeShow { id, ..card.clone() };
         }
-        wanted
+        let entry = self
+            .season
+            .iter()
+            .flat_map(|season| &season.anime)
+            .find(|anime| anime.id == anime_id)
+            .cloned();
+        let info = self
+            .details_source
+            .cached(anime_id)
+            .and_then(|info| info.details);
+        let episodes = info
+            .as_ref()
+            .map_or(0, |info| details::episode_count(info) as i64);
+        let still = self.pick_still(anime_id, episodes);
+        let title = entry
+            .as_ref()
+            .map(|entry| entry.title.clone())
+            .or_else(|| info.as_ref().map(|info| info.anime_title.clone()))
+            .unwrap_or_default();
+        let picture = entry
+            .and_then(|entry| entry.poster)
+            .or_else(|| info.as_ref().and_then(|info| info.image_url.clone()));
+        let (poster, has_poster) = poster(picture.as_deref());
+        let card = HomeShow {
+            id,
+            anime_id,
+            title,
+            has_still: still.is_some(),
+            still: still.map_or_else(|| MediaSource::new(String::new()), MediaSource::file),
+            poster,
+            has_poster,
+            premiere: info
+                .as_ref()
+                .map(details::premiere_text)
+                .unwrap_or_default(),
+            episode_count: episodes,
+            kind: info
+                .as_ref()
+                .map(|info| info.type_description.clone())
+                .unwrap_or_default(),
+            summary: info.as_ref().map(details::summary).unwrap_or_default(),
+        };
+        self.pick_cards.insert(anime_id, card.clone());
+        card
     }
 
-    /// 把首页大卡放进界面状态；正在显示的那部不在了就换成第一部。
+    /// 把推荐放进界面状态：前 [`HERO_PICKS`] 部上大卡（正在显示的那部不在了就换成第一部），后面的给右边小卡。
     pub(crate) fn publish_hero(&mut self) {
-        let shows = self.home_shows();
+        let picks = self.picks.clone().unwrap_or_default();
+        let (hero, side) = picks.split_at(picks.len().min(HERO_PICKS));
+        let shows: Vec<HomeShow> = hero
+            .iter()
+            .enumerate()
+            .map(|(at, anime_id)| self.pick_card(at as i64 + 1, *anime_id))
+            .collect();
+        self.state.side_picks = side
+            .iter()
+            .take(SIDE_PICKS)
+            .enumerate()
+            .map(|(at, anime_id)| self.pick_card(at as i64 + 1, *anime_id))
+            .collect();
         let at = self
             .hero_key
-            .and_then(|key| shows.iter().position(|show| show.series_id == key))
+            .and_then(|key| shows.iter().position(|show| show.anime_id == key))
             .unwrap_or(0);
         let shown = shows.get(at).cloned();
-        self.hero_key = shown.as_ref().map(|show| show.series_id);
+        self.hero_key = shown.as_ref().map(|show| show.anime_id);
         self.state.hero_dots = shows
             .iter()
             .enumerate()
@@ -142,7 +347,7 @@ impl NkuplayEngine {
 
     pub(crate) fn show_hero_at(&mut self, id: i64) {
         if let Some(show) = self.hero_shows.iter().find(|show| show.id == id) {
-            self.hero_key = Some(show.series_id);
+            self.hero_key = Some(show.anime_id);
             self.publish_hero();
         }
     }

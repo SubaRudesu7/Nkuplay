@@ -4,15 +4,21 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
-    <!-- 首页（定稿 design/history/home-x3-acrylic.png，空的时候 home-x3-empty-b.png，条目菜单 home-x3-menu.png）：
-         白底（主窗口垫的，和媒体库、时间表一样，用户可以换成背景图；定稿 home-x3-custom-plain.png），左边大卡轮播媒体库的番，右边两张卡是最近播放的两部，下面“观看历史”是最近播放的最多 8 条（卡上那两部也在里面）。
-         卡上的字是白字，直接压在画面下面往上渐隐的暗角上（照 home-x3.png）；没内容的卡是一块空的调淡浅色亚克力。 -->
+    <!-- 首页（定稿 design/history/home-rec-lib.png，新用户 home-rec-new.png，没有数据时 home-x3-empty-b.png，条目菜单 home-x3-menu.png）：
+         白底（主窗口垫的，和媒体库、时间表一样，用户可以换成背景图；定稿 home-x3-custom-plain.png），左边大卡轮播本季新番的推荐，
+         右边两张卡是最近播放的两部（不够两部时空着的放推荐），下面“观看历史”是最近播放的最多 8 条（卡上那两部也在里面；没看过东西时放两排占位块）。
+         卡上的字是白字，直接压在画面下面往上渐隐的暗角上（照 home-x3.png）；没有剧照的、没有推荐的卡铺虚化的海报（用户 12-19：没抓到东西时不要空白），
+         什么海报都没有才是一块空的调淡浅色亚克力。 -->
     <UserControl.Resources>
         <ResourceDictionary>
             <ResourceDictionary.ThemeDictionaries>
                 <ResourceDictionary x:Key="Light">
                     <SolidColorBrush x:Key="HomeText" Color="#FF1D1D1F" />
                     <SolidColorBrush x:Key="HomeSub" Color="#FF86868B" />
+                    <!-- 观看历史的占位块和字条（home-rec-new.png）。 -->
+                    <SolidColorBrush x:Key="HomePlaceholder" Color="#FFF2F2F4" />
+                    <SolidColorBrush x:Key="HomePlaceholderRim" Color="#0D000000" />
+                    <SolidColorBrush x:Key="HomePlaceholderBar" Color="#FFF0F0F2" />
                     <!-- 没内容的卡：和设置页一样的调淡浅色亚克力。 -->
                     <AcrylicBrush x:Key="HomeGlass" TintColor="#FFF3F3F3" TintOpacity="0" TintLuminosityOpacity="0.6" FallbackColor="#E6F3F3F3" />
                     <SolidColorBrush x:Key="HomeEmptyRim" Color="#0F000000" />
@@ -30,6 +36,9 @@
                 <ResourceDictionary x:Key="Default">
                     <SolidColorBrush x:Key="HomeText" Color="#FFFFFFFF" />
                     <SolidColorBrush x:Key="HomeSub" Color="#FF98989D" />
+                    <SolidColorBrush x:Key="HomePlaceholder" Color="#FF262628" />
+                    <SolidColorBrush x:Key="HomePlaceholderRim" Color="#14FFFFFF" />
+                    <SolidColorBrush x:Key="HomePlaceholderBar" Color="#FF2A2A2C" />
                     <AcrylicBrush x:Key="HomeGlass" TintColor="#FF1C1C1C" TintOpacity="0" TintLuminosityOpacity="0.6" FallbackColor="#E61C1C1C" />
                     <SolidColorBrush x:Key="HomeEmptyRim" Color="#14FFFFFF" />
                     <SolidColorBrush x:Key="HomeCardEmpty" Color="#FF2C2C2E" />
@@ -44,6 +53,8 @@
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
 
+            <!-- 没有剧照的推荐：海报上盖一层亚克力，当虚化的海报（效果图里是 blur 36、压暗一点）。 -->
+            <AcrylicBrush x:Key="HomeBlur" TintColor="#FF000000" TintOpacity="0.1" TintLuminosityOpacity="0.15" FallbackColor="#66000000" />
             <Style x:Key="HomeMenu" TargetType="MenuFlyoutPresenter" BasedOn="{StaticResource DefaultMenuFlyoutPresenterStyle}">
                 <Setter Property="Background" Value="{ThemeResource HomeFly}" />
                 <Setter Property="BorderBrush" Value="{ThemeResource HomeFlyRim}" />

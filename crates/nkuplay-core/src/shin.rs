@@ -23,7 +23,7 @@ impl Api for Client {
 }
 
 /// 新番列表里的一部作品。
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Entry {
     /// 弹弹play 的作品编号。
     pub id: i64,
@@ -31,10 +31,14 @@ pub struct Entry {
     /// 0 到 6 是周一到周日。
     pub day: u8,
     pub poster: Option<String>,
+    /// 弹弹play 的综合评分，0 到 10；还没人评（多半是还没开播）时为 0。首页推荐要用；
+    /// 以前存的缓存里没有，读成 0。
+    #[serde(default)]
+    pub rating: f64,
 }
 
 /// 一次取到的新番列表。
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Season {
     /// 是哪一季取的，例如 `202610`：年份加上这一季开始的月份（01、04、07、10）。
     pub id: String,
@@ -61,6 +65,14 @@ fn entry_of(intro: BangumiIntro) -> Entry {
         title: intro.anime_title,
         day: day_of(intro.air_day),
         poster: intro.image_url.filter(|url| !url.is_empty()),
+        rating: intro.rating,
+    }
+}
+
+impl Season {
+    /// 列表里一部都没有评分：以前的版本存的缓存（那时不存评分）。
+    pub fn unrated(&self) -> bool {
+        !self.anime.is_empty() && self.anime.iter().all(|anime| anime.rating <= 0.0)
     }
 }
 
@@ -149,18 +161,34 @@ pub(crate) mod tests {
         }
     }
 
+    /// 周一更新、评分为 `rating` 的一部。
+    pub(crate) fn rated(id: i64, title: &str, rating: f64) -> BangumiIntro {
+        BangumiIntro {
+            rating,
+            ..intro(id, title, 1)
+        }
+    }
+
     impl FakeApi {
-        /// 周一一部、周四一部、周日一部，外加一部限制级的。
+        /// 周一一部、周四一部、周日一部，外加一部限制级的。都有评分：存下的缓存不会被当成以前的版本存的
+        /// （那时不存评分，读到会重新取）。
         pub(crate) fn season() -> Self {
             let mut restricted = intro(4, "限制级", 1);
             restricted.is_restricted = true;
+            let list = [
+                intro(1, "周一的番", 1),
+                intro(2, "周四的番", 4),
+                intro(3, "周日的番", 0),
+                restricted,
+            ];
             Self {
-                list: vec![
-                    intro(1, "周一的番", 1),
-                    intro(2, "周四的番", 4),
-                    intro(3, "周日的番", 0),
-                    restricted,
-                ],
+                list: list
+                    .into_iter()
+                    .map(|intro| BangumiIntro {
+                        rating: 7.0,
+                        ..intro
+                    })
+                    .collect(),
                 ..Self::default()
             }
         }
@@ -198,6 +226,34 @@ pub(crate) mod tests {
         assert_eq!(
             season.anime[0].poster.as_deref(),
             Some("https://img.example/1.jpg")
+        );
+    }
+
+    #[test]
+    fn the_rating_is_kept_and_an_older_cache_without_it_still_reads() {
+        let source = Source::new(
+            Some(Box::new(FakeApi {
+                list: vec![rated(1, "高分的番", 8.1), rated(2, "没开播的番", 0.0)],
+                ..FakeApi::default()
+            })),
+            None,
+        );
+        let season = source.download("202610").unwrap();
+        assert_eq!(season.anime[0].rating, 8.1);
+        assert!(!season.unrated());
+        // 以前的版本存的缓存没有评分：照样读得出来，记成一部都没评分。
+        let old: Season = serde_json::from_str(
+            r#"{"id":"202610","anime":[{"id":1,"title":"高分的番","day":0,"poster":null}]}"#,
+        )
+        .unwrap();
+        assert_eq!(old.anime[0].rating, 0.0);
+        assert!(old.unrated());
+        assert!(
+            !Season {
+                id: "202610".into(),
+                anime: Vec::new()
+            }
+            .unrated()
         );
     }
 

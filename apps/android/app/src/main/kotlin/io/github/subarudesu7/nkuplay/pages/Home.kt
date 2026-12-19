@@ -33,7 +33,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
@@ -66,13 +69,17 @@ import kotlin.math.roundToInt
 /** 大卡几秒换下一部。 */
 private const val ROTATE_MS = 8_000L
 
+/** 没看过东西但有推荐时，观看历史放几行占位。 */
+private const val PLACEHOLDER_ROWS = 3
+
 /**
- * 首页（效果图 home*.png）：大卡轮播媒体库里的番，下面两张卡是最近看的两部，再下面“观看历史”排成一列。
- * 没有内容的卡是一块空玻璃；没看过东西时不显示观看历史。
+ * 首页（效果图 home*.png，推荐照 Windows 的 home-rec-*.png 的规矩套用）：大卡轮播本季新番的推荐（不写推荐理由），
+ * 下面两张卡是最近看的两部，不够两部时空着的放推荐，再下面“观看历史”排成一列。
+ * 没有内容的卡是一块空玻璃；没看过东西时，有推荐就在观看历史下放几行占位，没有推荐（离线、没凭证）就不显示观看历史。
  */
 @Composable
 fun HomePage(state: State, send: (Command) -> Unit, play: (Command) -> Unit, onScrolled: (Boolean) -> Unit) {
-    // 第一次出现时准备大卡和最近播放的剧照：有缓存读缓存，没有才去取。
+    // 第一次出现时挑推荐、准备推荐和最近播放的剧照：有缓存读缓存，没有才去取。
     LaunchedEffect(Unit) { send(Command.LoadHome) }
     val list = rememberLazyListState()
     val scrolled by remember { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 0 } }
@@ -93,26 +100,38 @@ fun HomePage(state: State, send: (Command) -> Unit, play: (Command) -> Unit, onS
             Row(Modifier.padding(start = 6.dp, end = 6.dp, top = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 for (slot in 0..1) {
                     val recent = state.recents.getOrNull(slot)
+                    // 继续播放不够两部时，空着的放推荐（按先后用 sidePicks）。
+                    val pick = state.sidePicks.getOrNull(slot - state.recents.size)
                     val modifier = Modifier.weight(1f).height(110.dp)
-                    if (recent == null) EmptyCard(modifier, 14) else RecentCard(recent, modifier) { play(Command.OpenFile(recent.source)) }
+                    when {
+                        recent != null -> RecentCard(recent, modifier) { play(Command.OpenFile(recent.source)) }
+                        pick != null -> PickCard(pick, modifier) { send(Command.OpenAnime(pick.animeId)) }
+                        else -> EmptyCard(modifier, 14)
+                    }
                 }
             }
         }
         if (state.recents.isNotEmpty()) {
-            item(key = "history") {
-                val ink = LocalInk.current
-                Txt(
-                    "观看历史",
-                    20.sp,
-                    Modifier.padding(start = 10.dp, top = 22.dp, bottom = 12.dp),
-                    weight = Weight.Bold,
-                    color = ink.main,
-                    shadow = ink.shadow,
-                )
-            }
+            item(key = "history") { HistoryHeading() }
             items(state.recents, key = { it.id }) { recent -> HistoryRow(recent, send, play) }
+        } else if (state.hero.isNotEmpty()) {
+            item(key = "history") { HistoryHeading() }
+            items(PLACEHOLDER_ROWS, key = { "placeholder$it" }) { PlaceholderRow() }
         }
     }
+}
+
+@Composable
+private fun HistoryHeading() {
+    val ink = LocalInk.current
+    Txt(
+        "观看历史",
+        20.sp,
+        Modifier.padding(start = 10.dp, top = 22.dp, bottom = 12.dp),
+        weight = Weight.Bold,
+        color = ink.main,
+        shadow = ink.shadow,
+    )
 }
 
 /** 页面内容底下要让出的高度：页面胶囊（离底 30、高约 46）加一点空。 */
@@ -128,7 +147,7 @@ private fun EmptyCard(modifier: Modifier, radius: Int) {
 private val SHADE = Brush.verticalGradient(0f to Color.Transparent, .36f to Color.Transparent, 1f to Color(0xAD000000))
 
 /**
- * 大卡：剧照打底（没有用海报），右下角一张小海报，左下白字是番名、“开播日期 · N 话 · 类别”和两行简介，
+ * 大卡：剧照打底（没有剧照是虚化的海报），右下角一张小海报，左下白字是番名、“开播日期 · N 话 · 类别”和两行简介，
  * 底部正中翻页点。左右划换一部，几秒自己换一部；点了进详情页。
  */
 @Composable
@@ -136,7 +155,7 @@ private fun Hero(state: State, show: HomeShow, send: (Command) -> Unit) {
     val shape = RoundedCornerShape(16.dp)
     val dots = state.heroDots
     // 换了一部就重新计时。
-    LaunchedEffect(show.seriesId, dots.size) {
+    LaunchedEffect(show.animeId, dots.size) {
         if (dots.size > 1) {
             delay(ROTATE_MS)
             send(Command.StepHero(1))
@@ -162,11 +181,11 @@ private fun Hero(state: State, show: HomeShow, send: (Command) -> Unit) {
                     },
                 ) { _, delta -> dragged += delta }
             }
-            .clickable(interactionSource = null, indication = null) { send(Command.OpenSeries(show.seriesId)) },
+            .clickable(interactionSource = null, indication = null) { send(Command.OpenAnime(show.animeId)) },
     ) {
         Crossfade(show, label = "hero") { shown ->
             Box(Modifier.fillMaxSize()) {
-                Picture(if (shown.hasStill) shown.still else if (shown.hasPoster) shown.poster else null, Modifier.fillMaxSize())
+                Backdrop(shown)
                 Box(Modifier.fillMaxSize().background(SHADE))
                 if (shown.hasPoster) {
                     val posterShape = RoundedCornerShape(6.dp)
@@ -217,9 +236,7 @@ private fun HeroText(show: HomeShow, modifier: Modifier) {
             letterSpacing = (-.3).sp,
             shadow = with(density) { Shadow(Color(0x4D000000), Offset(0f, 2.dp.toPx()), 12.dp.toPx()) },
         )
-        val meta = listOf(show.premiere, if (show.episodeCount > 0) "${show.episodeCount} 话" else "", show.kind)
-            .filter { it.isNotEmpty() }
-            .joinToString(" · ")
+        val meta = meta(show)
         if (meta.isNotEmpty()) Txt(meta, 12.sp, Modifier.padding(top = 4.dp), color = Color(0xD1FFFFFF), maxLines = 1)
         if (show.summary.isNotEmpty()) {
             Txt(
@@ -230,6 +247,79 @@ private fun HeroText(show: HomeShow, modifier: Modifier) {
                 maxLines = 2,
                 lineHeight = 18.6.sp,
             )
+        }
+    }
+}
+
+/** 推荐卡的底：有剧照铺剧照；没有时铺虚化的海报（稍微放大，免得边上糊出底色），压暗一点。 */
+@Composable
+private fun Backdrop(show: HomeShow) {
+    if (show.hasStill) {
+        Picture(show.still, Modifier.fillMaxSize())
+    } else if (show.hasPoster) {
+        Picture(show.poster, Modifier.fillMaxSize().scale(1.2f).blur(24.dp, BlurredEdgeTreatment.Unbounded))
+        Box(Modifier.fillMaxSize().background(Color(0x26000000)))
+    }
+}
+
+/** 推荐的“开播日期 · N 话 · 类别”，不知道的不写。 */
+private fun meta(show: HomeShow): String =
+    listOf(show.premiere, if (show.episodeCount > 0) "${show.episodeCount} 话" else "", show.kind)
+        .filter { it.isNotEmpty() }
+        .joinToString(" · ")
+
+/**
+ * 推荐的一部（下面两张卡空着时放的，和最近看的卡一样大，不写推荐理由）：剧照打底，底下白字是番名和“开播日期 · N 话 · 类别”；
+ * 没有剧照时海报虚化当底，右边放整张海报（58×82，淡白描边），字让开海报。点了进详情页。
+ */
+@Composable
+private fun PickCard(show: HomeShow, modifier: Modifier, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(14.dp)
+    val beside = !show.hasStill && show.hasPoster
+    Box(
+        modifier
+            .cardShadow(shape)
+            .softShadow(shape, Color(0x24000000), y = 8.dp, blur = 20.dp)
+            .clip(shape)
+            .background(Color(0xFFCCCCCC))
+            .clickable(interactionSource = null, indication = null, onClick = onClick),
+    ) {
+        Backdrop(show)
+        Box(Modifier.fillMaxSize().background(SHADE))
+        if (beside) {
+            val posterShape = RoundedCornerShape(6.dp)
+            Picture(
+                show.poster,
+                Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 10.dp)
+                    .size(58.dp, 82.dp)
+                    .softShadow(posterShape, Color(0x4D000000), y = 4.dp, blur = 12.dp)
+                    .clip(posterShape)
+                    .border(1.dp, Color(0x4DFFFFFF), posterShape),
+            )
+        }
+        Column(Modifier.align(Alignment.BottomStart).padding(start = 12.dp, end = if (beside) 78.dp else 12.dp, bottom = 11.dp)) {
+            Txt(show.title, 15.sp, weight = Weight.Bold, color = Color.White, maxLines = 1)
+            val meta = meta(show)
+            if (meta.isNotEmpty()) Txt(meta, 11.sp, color = Color(0xD9FFFFFF), maxLines = 1)
+        }
+    }
+}
+
+/** 观看历史的一行占位（还没看过东西、但有推荐时）：和一条观看历史一样大的海报形块，加两道字条，不放字。 */
+@Composable
+private fun PlaceholderRow() {
+    val colors = Nk.colors
+    Row(
+        Modifier.fillMaxWidth().padding(bottom = 6.dp).padding(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(58.dp, 82.dp).clip(RoundedCornerShape(7.dp)).background(colors.chip))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.fillMaxWidth(.62f).height(11.dp).clip(CircleShape).background(colors.chip))
+            Box(Modifier.fillMaxWidth(.4f).height(11.dp).clip(CircleShape).background(colors.dim))
         }
     }
 }

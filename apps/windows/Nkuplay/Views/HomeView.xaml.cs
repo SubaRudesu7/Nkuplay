@@ -11,9 +11,10 @@ using uniffi.nkuplay_protocol;
 namespace Nkuplay.Views;
 
 /// <summary>
-/// 首页：左边大卡轮播媒体库里的番（剧照打底，右下角一张小海报，左下压着暗角的白字是番名、开播日期、话数、类别和简介，
-/// 底部正中翻页点）；右边两张卡是最近播放的两部；下面“观看历史”是最近播放的最多 8 条（4 列 2 行，卡上那两部也在里面）。
-/// 没有内容的卡就是一块空的亚克力，什么也不放。
+/// 首页：左边大卡轮播本季新番的推荐（剧照打底，没有剧照时是虚化的海报；右下角一张小海报，左下压着暗角的白字是番名、开播日期、
+/// 话数、类别和简介，底部正中翻页点；不写推荐理由）；右边两张卡是最近播放的两部，不够两部时空着的放推荐；
+/// 下面“观看历史”是最近播放的最多 8 条（4 列 2 行，卡上那两部也在里面），没看过东西但有推荐时放两排占位块。
+/// 没有内容的卡就是一块空的亚克力，什么也不放（离线、没凭证时整页照 home-x3-empty-b.png）。
 /// </summary>
 public sealed partial class HomeView : UserControl
 {
@@ -56,15 +57,15 @@ public sealed partial class HomeView : UserControl
     internal void Update(State state)
     {
         this.state = state;
-        // 第一次显示首页时，准备大卡和最近播放的剧照：有缓存读缓存，没有才去取。
+        // 第一次显示首页时，挑推荐、准备推荐和最近播放的剧照：有缓存读缓存，没有才去取。
         if (Visibility == Visibility.Visible && !loaded)
         {
             loaded = true;
             engine?.Send(new Command.LoadHome());
         }
         UpdateBig(state);
-        UpdateRecentCard(TopSlot, state.Recents.ElementAtOrDefault(0), ref shownTop);
-        UpdateRecentCard(BottomSlot, state.Recents.ElementAtOrDefault(1), ref shownBottom);
+        UpdateSlot(TopSlot, 0, state, ref shownTop);
+        UpdateSlot(BottomSlot, 1, state, ref shownBottom);
         HistoryHeading.Foreground = BackdropInk.Main(Brush("HomeText"));
         UpdateHistory(state);
         var rotating = Visibility == Visibility.Visible && state.HeroDots.Length > 1;
@@ -100,7 +101,7 @@ public sealed partial class HomeView : UserControl
     // ——左边大卡——
 
     /// <summary>
-    /// 大卡 880×440、圆角 12：剧照打底（没有剧照用海报），下面往上渐隐的暗角；左下的白字（离左 32、离底 44、宽 560）：
+    /// 大卡 880×440、圆角 12（照 home-rec-lib.png）：剧照打底（没有剧照是虚化的海报），下面往上渐隐的暗角；左下的白字（离左 32、离底 44、宽 560）：
     /// 番名 34 号（带一点投影）、“开播日期 · N 话 · 类别”、两行简介；右下角 120×170 的小海报（白描边、投影）；底部正中翻页点（离底边 16）。点开进详情页。
     /// </summary>
     private void UpdateBig(State state)
@@ -108,7 +109,7 @@ public sealed partial class HomeView : UserControl
         var show = state.Hero.FirstOrDefault();
         var key = show is null
             ? ""
-            : string.Join("|", show.SeriesId, show.Title, show.Still.Url, show.Poster.Url, show.Premiere, show.EpisodeCount,
+            : string.Join("|", show.AnimeId, show.Title, show.Still.Url, show.HasStill, show.Poster.Url, show.Premiere, show.EpisodeCount,
                 show.Kind, show.Summary, string.Join(",", state.HeroDots.Select(dot => dot.On ? "1" : "0")));
         if (key == shownBig)
         {
@@ -123,12 +124,7 @@ public sealed partial class HomeView : UserControl
         }
 
         var content = new Grid();
-        var backdrop = show.HasStill ? show.Still : show.HasPoster ? show.Poster : null;
-        if (backdrop is not null)
-        {
-            content.Children.Add(new Image { Source = new BitmapImage(new Uri(backdrop.Url)), Stretch = Stretch.UniformToFill });
-        }
-
+        Backdrop(content, show);
         content.Children.Add(Shade());
 
         // 左下的字（照 home-x3.png，直接压在暗角上）：番名、开播日期 · 话数 · 类别、两行简介。
@@ -150,12 +146,7 @@ public sealed partial class HomeView : UserControl
             Foreground = White(0xFF),
         };
         text.Children.Add(Shadows.Under(title, 12, 2, 0.3f));
-        var meta = string.Join(" · ", new[]
-        {
-            show.Premiere,
-            show.EpisodeCount > 0 ? $"{show.EpisodeCount} 话" : "",
-            show.Kind,
-        }.Where(part => part != ""));
+        var meta = Meta(show);
         if (meta != "")
         {
             text.Children.Add(new TextBlock { Text = meta, Margin = new Thickness(0, 6, 0, 0), FontSize = 13, Foreground = White(0xCC) });
@@ -228,32 +219,43 @@ public sealed partial class HomeView : UserControl
             content.Children.Add(dots);
         }
 
-        var seriesId = show.SeriesId;
-        BigSlot.Children.Add(Card(content, () => engine?.Send(new Command.OpenSeries(seriesId)), show.Title));
+        var animeId = show.AnimeId;
+        BigSlot.Children.Add(Card(content, () => engine?.Send(new Command.OpenAnime(animeId)), show.Title));
     }
 
     // ——右边两张卡——
 
     /// <summary>
+    /// 右边第 <paramref name="at"/> 张卡（从 0 数）：有继续播放就放继续播放（照旧）；继续播放不够两部时空着的放推荐
+    /// （按先后用 <c>SidePicks</c>）；都没有是空卡。
+    /// </summary>
+    private void UpdateSlot(Grid slot, int at, State state, ref string? shown)
+    {
+        var recent = state.Recents.ElementAtOrDefault(at);
+        if (recent is not null)
+        {
+            UpdateRecentCard(slot, recent, ref shown);
+        }
+        else
+        {
+            UpdatePickCard(slot, state.SidePicks.ElementAtOrDefault(at - state.Recents.Length), ref shown);
+        }
+    }
+
+    /// <summary>
     /// 最近播放的一部：剧照（没有用离开时那一帧）打底，下面往上渐隐的暗角；底部的白字（离左右 18、离底 16）：
     /// “今天 20:00”（带历史图标）、番名 17 号、“第N话 · 集名 · 看到 32%”；有进度的在卡片最下沿画一条 4 高的白色进度。点了接着播。
     /// </summary>
-    private void UpdateRecentCard(Grid slot, Recent? recent, ref string? shown)
+    private void UpdateRecentCard(Grid slot, Recent recent, ref string? shown)
     {
-        var key = recent is null
-            ? ""
-            : string.Join("|", recent.Source.Url, recent.Title, recent.Episode, recent.When, recent.Percent, recent.Backdrop.Url, recent.HasBackdrop);
+        var key = string.Join("|", "recent", recent.Source.Url, recent.Title, recent.Episode, recent.When, recent.Percent, recent.Backdrop.Url,
+            recent.HasBackdrop);
         if (key == shown)
         {
             return;
         }
         shown = key;
         slot.Children.Clear();
-        if (recent is null)
-        {
-            slot.Children.Add(EmptyCard());
-            return;
-        }
 
         var content = new Grid();
         if (recent.HasBackdrop)
@@ -311,18 +313,96 @@ public sealed partial class HomeView : UserControl
         slot.Children.Add(Card(content, () => engine?.Send(new Command.OpenFile(source)), recent.Title));
     }
 
+    /// <summary>
+    /// 推荐的一部（照 home-rec-new.png，和最近播放的卡一样大）：剧照打底，下面往上渐隐的暗角；底部的白字（离左右 18、离底 16）：
+    /// 番名 17 号、“开播日期 · N 话 · 类别”。没有剧照时海报虚化当底，右边放整张海报（126×176，离右、离上 18，淡白描边、投影），
+    /// 字让出海报（离右 160）。不写推荐理由。点开进详情页；没有推荐是空卡。
+    /// </summary>
+    private void UpdatePickCard(Grid slot, HomeShow? show, ref string? shown)
+    {
+        var key = show is null
+            ? ""
+            : string.Join("|", "pick", show.AnimeId, show.Title, show.Still.Url, show.HasStill, show.Poster.Url, Meta(show));
+        if (key == shown)
+        {
+            return;
+        }
+        shown = key;
+        slot.Children.Clear();
+        if (show is null)
+        {
+            slot.Children.Add(EmptyCard());
+            return;
+        }
+
+        var content = new Grid();
+        Backdrop(content, show);
+        content.Children.Add(Shade());
+        var beside = !show.HasStill && show.HasPoster;
+        if (beside)
+        {
+            var poster = new Border
+            {
+                Width = 126,
+                Height = 176,
+                CornerRadius = new CornerRadius(8),
+                BorderThickness = new Thickness(1),
+                BorderBrush = White(0x4D),
+                Background = new ImageBrush { ImageSource = new BitmapImage(new Uri(show.Poster.Url)), Stretch = Stretch.UniformToFill },
+            };
+            var framed = Shadows.Under(poster, 20, 8, 0.3f);
+            framed.HorizontalAlignment = HorizontalAlignment.Right;
+            framed.VerticalAlignment = VerticalAlignment.Top;
+            framed.Margin = new Thickness(0, 18, 18, 0);
+            content.Children.Add(framed);
+        }
+        var text = new StackPanel
+        {
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(18, 0, beside ? 160 : 18, 16),
+        };
+        text.Children.Add(new TextBlock
+        {
+            Text = show.Title,
+            FontSize = 17,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            Foreground = White(0xFF),
+        });
+        var meta = Meta(show);
+        if (meta != "")
+        {
+            text.Children.Add(new TextBlock
+            {
+                Text = meta,
+                Margin = new Thickness(0, 2, 0, 0),
+                FontSize = 12,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Foreground = White(0xCC),
+            });
+        }
+        content.Children.Add(text);
+
+        var animeId = show.AnimeId;
+        slot.Children.Add(Card(content, () => engine?.Send(new Command.OpenAnime(animeId)), show.Title));
+    }
+
     // ——观看历史——
 
     /// <summary>
     /// 最近播放的，从最近的一部起（右边两张卡上的也在里面），最多 8 条：竖海报 84×118（看了一部分底边有进度，看完的右下角有勾）、番名（最多两行）、
     /// “第N话 · 今天 19:40”。指针停上去整条浅灰底，右边出现“⋯”：标记为看完、删除（只从首页拿掉）。
+    /// 还没看过东西、但有推荐时（不是离线、没凭证那种什么都没有）放两排占位块（照 home-rec-new.png）。
     /// </summary>
     private void UpdateHistory(State state)
     {
         var items = state.Recents.Take(HistoryShown).ToList();
+        var placeholders = items.Count == 0 && state.Hero.Length > 0;
         // 字体颜色换了也要重建（条目的字色跟它）。
-        var key = BackdropInk.Color + "#" + string.Join("#", items.Select(recent => string.Join("|", recent.Id, recent.Source.Url, recent.Title, recent.Episode,
-            recent.When, recent.Percent, recent.Finished, recent.Poster.Url, recent.Shot.Url)));
+        var key = placeholders
+            ? "placeholders"
+            : BackdropInk.Color + "#" + string.Join("#", items.Select(recent => string.Join("|", recent.Id, recent.Source.Url, recent.Title,
+                recent.Episode, recent.When, recent.Percent, recent.Finished, recent.Poster.Url, recent.Shot.Url)));
         if (key == shownHistory)
         {
             return;
@@ -330,6 +410,21 @@ public sealed partial class HomeView : UserControl
         shownHistory = key;
         History.Children.Clear();
         History.RowDefinitions.Clear();
+        if (placeholders)
+        {
+            for (var i = 0; i < HistoryShown; i++)
+            {
+                if (i % 4 == 0)
+                {
+                    History.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                }
+                var block = Placeholder();
+                Grid.SetRow(block, i / 4);
+                Grid.SetColumn(block, i % 4);
+                History.Children.Add(block);
+            }
+            return;
+        }
         for (var row = 0; row < (items.Count + 3) / 4; row++)
         {
             History.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -500,7 +595,66 @@ public sealed partial class HomeView : UserControl
         return item;
     }
 
+    /// <summary>
+    /// 观看历史的占位块（照 home-rec-new.png）：84×118 的海报形块（一圈淡边），右边两道字条（高 12、圆角 6，宽是这一格剩下的 72% 和 46%，
+    /// 隔 9），不放字。
+    /// </summary>
+    private FrameworkElement Placeholder()
+    {
+        var row = new Grid { ColumnSpacing = 14 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.Children.Add(new Border
+        {
+            Width = 84,
+            Height = 118,
+            CornerRadius = new CornerRadius(8),
+            BorderThickness = new Thickness(1),
+            BorderBrush = Brush("HomePlaceholderRim"),
+            Background = Brush("HomePlaceholder"),
+        });
+        var bars = new StackPanel { Spacing = 9, VerticalAlignment = VerticalAlignment.Center };
+        bars.Children.Add(Bar(0.72));
+        bars.Children.Add(Bar(0.46));
+        Grid.SetColumn(bars, 1);
+        row.Children.Add(bars);
+        return row;
+
+        FrameworkElement Bar(double share)
+        {
+            var line = new Grid();
+            line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(share, GridUnitType.Star) });
+            line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1 - share, GridUnitType.Star) });
+            line.Children.Add(new Border { Height = 12, CornerRadius = new CornerRadius(6), Background = Brush("HomePlaceholderBar") });
+            return line;
+        }
+    }
+
     // ——共用——
+
+    /// <summary>
+    /// 推荐卡的底：有剧照铺剧照；没有时铺海报，上面盖一层亚克力当虚化（效果图里是海报 blur 36、压暗一点）；都没有就露出卡的底色。
+    /// </summary>
+    private void Backdrop(Grid content, HomeShow show)
+    {
+        if (show.HasStill)
+        {
+            content.Children.Add(new Image { Source = new BitmapImage(new Uri(show.Still.Url)), Stretch = Stretch.UniformToFill });
+        }
+        else if (show.HasPoster)
+        {
+            content.Children.Add(new Image { Source = new BitmapImage(new Uri(show.Poster.Url)), Stretch = Stretch.UniformToFill });
+            content.Children.Add(new Border { IsHitTestVisible = false, Background = (Brush)Resources["HomeBlur"] });
+        }
+    }
+
+    /// <summary>推荐的“开播日期 · N 话 · 类别”，不知道的不写。</summary>
+    private static string Meta(HomeShow show) => string.Join(" · ", new[]
+    {
+        show.Premiere,
+        show.EpisodeCount > 0 ? $"{show.EpisodeCount} 话" : "",
+        show.Kind,
+    }.Where(part => part != ""));
 
     /// <summary>“第N话 · 集名”（集名只在 <paramref name="withName"/> 时加），没认出的是“本地文件”。</summary>
     private static string Note(Recent recent, bool withName)

@@ -7,7 +7,8 @@
     <!-- 首页（定稿 design/history/home-rec-lib.png，新用户 home-rec-new.png，没有数据时 home-x3-empty-b.png，条目菜单 home-x3-menu.png）：
          白底（主窗口垫的，和媒体库、时间表一样，用户可以换成背景图；定稿 home-x3-custom-plain.png），左边大卡轮播本季新番的推荐，
          右边两张卡是最近播放的两部（不够两部时空着的放推荐），下面“观看历史”是最近播放的最多 8 条（卡上那两部也在里面；没看过东西时放两排占位块）。
-         卡上的字是白字，直接压在画面下面往上渐隐的暗角上（照 home-x3.png）；没内容的卡是一块空的调淡浅色亚克力。 -->
+         卡上的字是白字，直接压在画面下面往上渐隐的暗角上（照 home-x3.png）；没有剧照的、没有推荐的卡铺虚化的海报（用户 12-19：没抓到东西时不要空白），
+         什么海报都没有才是一块空的调淡浅色亚克力。 -->
     <UserControl.Resources>
         <ResourceDictionary>
             <ResourceDictionary.ThemeDictionaries>

@@ -1739,9 +1739,11 @@ impl NkuplayEngine {
     }
 
     fn take_season(&mut self, season: Season) {
-        // 换了一季，或上次一部也没挑出来，首页推荐重挑；同一季重新取的不重挑（一次启动里不变）。
+        // 换了一季、上次一部也没挑出来，或者先拿没评分的旧缓存挑过、带评分的列表到了，首页推荐重挑；
+        // 同一季重新取的不重挑（一次启动里不变）。
         let same = self.season.as_ref().is_some_and(|old| old.id == season.id);
-        if !same || self.picks.as_ref().is_some_and(Vec::is_empty) {
+        let rated_now = self.season.as_ref().is_some_and(Season::unrated) && !season.unrated();
+        if !same || rated_now || self.picks.as_ref().is_some_and(Vec::is_empty) {
             self.picks = None;
         }
         self.state.shin = ShinStatus::Loaded;
@@ -2841,9 +2843,11 @@ impl nkuplay_protocol::Engine for NkuplayEngine {
                     self.publish_library();
                 }
                 Arrival::PickDetails => {
+                    // 挑中的不变，只补上资料（简介、开播日期等）和剧照。
                     self.picks_loading = false;
                     self.forget_looked_up();
-                    self.choose_picks();
+                    self.want_pick_stills();
+                    self.publish_hero();
                 }
                 Arrival::Stills(key, found) => {
                     self.forget_looked_up();
@@ -3830,11 +3834,14 @@ mod tests {
         let cache = Scratch::named("home-old-shin");
         std::fs::write(
             cache.0.join("shin.json"),
-            r#"{"id":"202610","anime":[{"id":1,"title":"新番","day":0,"poster":null}]}"#,
+            r#"{"id":"202610","anime":[{"id":1,"title":"新番","day":0,"poster":null},{"id":2,"title":"另一部","day":0,"poster":null}]}"#,
         )
         .unwrap();
         let api = shin::tests::FakeApi {
-            list: vec![shin::tests::rated(1, "新番", 7.0)],
+            list: vec![
+                shin::tests::rated(1, "新番", 7.0),
+                shin::tests::rated(2, "另一部", 0.0),
+            ],
             ..shin::tests::FakeApi::default()
         };
         let calls = Arc::clone(&api.calls);
@@ -3850,12 +3857,13 @@ mod tests {
         );
         engine.load_home().unwrap();
         engine.load_shin().unwrap();
-        // 缓存里的列表照样显示着，同时重新取了一次。
+        // 缓存里的列表照样显示着，同时重新取了一次；首页先拿它挑出来，不空着。
         assert_eq!(engine.state.shin, ShinStatus::Loading);
         assert_eq!(calls.load(Ordering::SeqCst), 1);
-        assert!(engine.state.hero.is_empty());
+        assert_eq!(engine.state.hero_dots.len(), 2);
         engine.wake();
-        // 没有详情来源也照样按评分挑。
+        // 带评分的列表到了就重挑：没人评的那部不推了。没有详情来源也照样挑。
+        assert_eq!(engine.state.hero_dots.len(), 1);
         assert_eq!(engine.state.hero[0].anime_id, 1);
     }
 

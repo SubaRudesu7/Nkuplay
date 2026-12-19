@@ -14,7 +14,7 @@ namespace Nkuplay.Views;
 /// 首页：左边大卡轮播本季新番的推荐（剧照打底，没有剧照时是虚化的海报；右下角一张小海报，左下压着暗角的白字是番名、开播日期、
 /// 话数、类别和简介，底部正中翻页点；不写推荐理由）；右边两张卡是最近播放的两部，不够两部时空着的放推荐；
 /// 下面“观看历史”是最近播放的最多 8 条（4 列 2 行，卡上那两部也在里面），没看过东西但有推荐时放两排占位块。
-/// 没有内容的卡就是一块空的亚克力，什么也不放（离线、没凭证时整页照 home-x3-empty-b.png）。
+/// 没有推荐（离线、没凭证、新番列表还没有）时卡上铺虚化的海报（媒体库、继续播放里的），不留空白；什么海报都没有才是一块空的亚克力。
 /// </summary>
 public sealed partial class HomeView : UserControl
 {
@@ -103,12 +103,14 @@ public sealed partial class HomeView : UserControl
     /// <summary>
     /// 大卡 880×440、圆角 12（照 home-rec-lib.png）：剧照打底（没有剧照是虚化的海报），下面往上渐隐的暗角；左下的白字（离左 32、离底 44、宽 560）：
     /// 番名 34 号（带一点投影）、“开播日期 · N 话 · 类别”、两行简介；右下角 120×170 的小海报（白描边、投影）；底部正中翻页点（离底边 16）。点开进详情页。
+    /// 没有推荐（离线、没凭证、新番列表还没有）时铺一张虚化的海报（媒体库、继续播放里的），都没有才是空卡。
     /// </summary>
     private void UpdateBig(State state)
     {
         var show = state.Hero.FirstOrDefault();
+        var fallback = show is null ? FallbackPoster(state, 0) : null;
         var key = show is null
-            ? ""
+            ? "fallback|" + fallback?.Url
             : string.Join("|", show.AnimeId, show.Title, show.Still.Url, show.HasStill, show.Poster.Url, show.Premiere, show.EpisodeCount,
                 show.Kind, show.Summary, string.Join(",", state.HeroDots.Select(dot => dot.On ? "1" : "0")));
         if (key == shownBig)
@@ -119,7 +121,7 @@ public sealed partial class HomeView : UserControl
         BigSlot.Children.Clear();
         if (show is null)
         {
-            BigSlot.Children.Add(EmptyCard());
+            BigSlot.Children.Add(fallback is null ? EmptyCard() : PosterCard(fallback, big: true));
             return;
         }
 
@@ -171,20 +173,7 @@ public sealed partial class HomeView : UserControl
         // 右下角的小海报：白描边、投影。
         if (show.HasPoster)
         {
-            var poster = new Border
-            {
-                Width = 120,
-                Height = 170,
-                CornerRadius = new CornerRadius(8),
-                BorderThickness = new Thickness(2),
-                BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0xD9, 0xFF, 0xFF, 0xFF)),
-                Background = new ImageBrush { ImageSource = new BitmapImage(new Uri(show.Poster.Url)), Stretch = Stretch.UniformToFill },
-            };
-            var framed = Shadows.Under(poster, 20, 8, 0.35f);
-            framed.HorizontalAlignment = HorizontalAlignment.Right;
-            framed.VerticalAlignment = VerticalAlignment.Bottom;
-            framed.Margin = new Thickness(0, 0, 28, 28);
-            content.Children.Add(framed);
+            content.Children.Add(FramedPoster(show.Poster, big: true));
         }
 
         // 底部正中的翻页点（离底边 16）：6×6 的半透明白点，正在显示的那个拉长成 18、全白。点了换到那一部。
@@ -227,7 +216,7 @@ public sealed partial class HomeView : UserControl
 
     /// <summary>
     /// 右边第 <paramref name="at"/> 张卡（从 0 数）：有继续播放就放继续播放（照旧）；继续播放不够两部时空着的放推荐
-    /// （按先后用 <c>SidePicks</c>）；都没有是空卡。
+    /// （按先后用 <c>SidePicks</c>）；推荐也没有时铺一张虚化的海报（媒体库、继续播放里的），都没有才是空卡。
     /// </summary>
     private void UpdateSlot(Grid slot, int at, State state, ref string? shown)
     {
@@ -235,21 +224,21 @@ public sealed partial class HomeView : UserControl
         if (recent is not null)
         {
             UpdateRecentCard(slot, recent, ref shown);
+            return;
         }
-        else
-        {
-            UpdatePickCard(slot, state.SidePicks.ElementAtOrDefault(at - state.Recents.Length), ref shown);
-        }
+        var pick = state.SidePicks.ElementAtOrDefault(at - state.Recents.Length);
+        UpdatePickCard(slot, pick, pick is null ? FallbackPoster(state, 1 + at) : null, ref shown);
     }
 
     /// <summary>
     /// 最近播放的一部：剧照（没有用离开时那一帧）打底，下面往上渐隐的暗角；底部的白字（离左右 18、离底 16）：
     /// “今天 20:00”（带历史图标）、番名 17 号、“第N话 · 集名 · 看到 32%”；有进度的在卡片最下沿画一条 4 高的白色进度。点了接着播。
+    /// 剧照和那一帧都没有（只有海报）时，和推荐的小卡一样：海报虚化当底，右边放整张海报，字让出海报。
     /// </summary>
     private void UpdateRecentCard(Grid slot, Recent recent, ref string? shown)
     {
         var key = string.Join("|", "recent", recent.Source.Url, recent.Title, recent.Episode, recent.When, recent.Percent, recent.Backdrop.Url,
-            recent.HasBackdrop);
+            recent.HasBackdrop, recent.Sharp);
         if (key == shown)
         {
             return;
@@ -258,15 +247,24 @@ public sealed partial class HomeView : UserControl
         slot.Children.Clear();
 
         var content = new Grid();
+        var blurred = recent.HasBackdrop && !recent.Sharp && recent.HasPoster;
         if (recent.HasBackdrop)
         {
             content.Children.Add(new Image { Source = new BitmapImage(new Uri(recent.Backdrop.Url)), Stretch = Stretch.UniformToFill });
         }
+        if (blurred)
+        {
+            content.Children.Add(new Border { IsHitTestVisible = false, Background = (Brush)Resources["HomeBlur"] });
+        }
         content.Children.Add(Shade());
+        if (blurred)
+        {
+            content.Children.Add(FramedPoster(recent.Poster, big: false));
+        }
         var text = new StackPanel
         {
             VerticalAlignment = VerticalAlignment.Bottom,
-            Margin = new Thickness(18, 0, 18, 16),
+            Margin = new Thickness(18, 0, blurred ? 160 : 18, 16),
         };
         if (recent.When != "")
         {
@@ -316,12 +314,12 @@ public sealed partial class HomeView : UserControl
     /// <summary>
     /// 推荐的一部（照 home-rec-new.png，和最近播放的卡一样大）：剧照打底，下面往上渐隐的暗角；底部的白字（离左右 18、离底 16）：
     /// 番名 17 号、“开播日期 · N 话 · 类别”。没有剧照时海报虚化当底，右边放整张海报（126×176，离右、离上 18，淡白描边、投影），
-    /// 字让出海报（离右 160）。不写推荐理由。点开进详情页；没有推荐是空卡。
+    /// 字让出海报（离右 160）。不写推荐理由。点开进详情页。没有推荐时铺 <paramref name="fallback"/> 那张虚化的海报，它也没有才是空卡。
     /// </summary>
-    private void UpdatePickCard(Grid slot, HomeShow? show, ref string? shown)
+    private void UpdatePickCard(Grid slot, HomeShow? show, MediaSource? fallback, ref string? shown)
     {
         var key = show is null
-            ? ""
+            ? "fallback|" + fallback?.Url
             : string.Join("|", "pick", show.AnimeId, show.Title, show.Still.Url, show.HasStill, show.Poster.Url, Meta(show));
         if (key == shown)
         {
@@ -331,7 +329,7 @@ public sealed partial class HomeView : UserControl
         slot.Children.Clear();
         if (show is null)
         {
-            slot.Children.Add(EmptyCard());
+            slot.Children.Add(fallback is null ? EmptyCard() : PosterCard(fallback, big: false));
             return;
         }
 
@@ -341,20 +339,7 @@ public sealed partial class HomeView : UserControl
         var beside = !show.HasStill && show.HasPoster;
         if (beside)
         {
-            var poster = new Border
-            {
-                Width = 126,
-                Height = 176,
-                CornerRadius = new CornerRadius(8),
-                BorderThickness = new Thickness(1),
-                BorderBrush = White(0x4D),
-                Background = new ImageBrush { ImageSource = new BitmapImage(new Uri(show.Poster.Url)), Stretch = Stretch.UniformToFill },
-            };
-            var framed = Shadows.Under(poster, 20, 8, 0.3f);
-            framed.HorizontalAlignment = HorizontalAlignment.Right;
-            framed.VerticalAlignment = VerticalAlignment.Top;
-            framed.Margin = new Thickness(0, 18, 18, 0);
-            content.Children.Add(framed);
+            content.Children.Add(FramedPoster(show.Poster, big: false));
         }
         var text = new StackPanel
         {
@@ -703,14 +688,64 @@ public sealed partial class HomeView : UserControl
     /// <summary>卡上的白字：<paramref name="alpha"/> 是不透明度（0xCC 即 80%）。</summary>
     private static SolidColorBrush White(byte alpha) => new(Windows.UI.Color.FromArgb(alpha, 0xFF, 0xFF, 0xFF));
 
-    /// <summary>一张卡：圆角 12，一圈半像素细边，下面一层柔和的投影；点了做 <paramref name="open"/>。</summary>
-    private FrameworkElement Card(Grid content, Action open, string name)
+    /// <summary>一张卡：圆角 12，一圈半像素细边，下面一层柔和的投影；点了做 <paramref name="open"/>（为空时点了没反应）。</summary>
+    private FrameworkElement Card(Grid content, Action? open, string name)
     {
         content.Children.Add(new Border { CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(0.5), BorderBrush = Brush("HomeCardRim") });
         var card = new Border { CornerRadius = new CornerRadius(12), Background = Brush("HomeCardEmpty"), Child = content };
-        card.Tapped += (_, _) => open();
-        AutomationProperties.SetName(card, name);
+        if (open is not null)
+        {
+            card.Tapped += (_, _) => open();
+        }
+        if (name != "")
+        {
+            AutomationProperties.SetName(card, name);
+        }
         return Shadows.Under(card, 20, 8, ActualTheme == ElementTheme.Dark ? 0.4f : 0.12f);
+    }
+
+    /// <summary>
+    /// 卡上的整张海报：<paramref name="big"/> 时是大卡右下角的小海报（120×170，离右、离底 28，白描边、投影），
+    /// 否则是小卡右边的海报（126×176，离右、离上 18，淡白描边、投影）。
+    /// </summary>
+    private static FrameworkElement FramedPoster(MediaSource poster, bool big)
+    {
+        var picture = new Border
+        {
+            Width = big ? 120 : 126,
+            Height = big ? 170 : 176,
+            CornerRadius = new CornerRadius(8),
+            BorderThickness = new Thickness(big ? 2 : 1),
+            BorderBrush = White(big ? (byte)0xD9 : (byte)0x4D),
+            Background = new ImageBrush { ImageSource = new BitmapImage(new Uri(poster.Url)), Stretch = Stretch.UniformToFill },
+        };
+        var framed = Shadows.Under(picture, 20, 8, big ? 0.35f : 0.3f);
+        framed.HorizontalAlignment = HorizontalAlignment.Right;
+        framed.VerticalAlignment = big ? VerticalAlignment.Bottom : VerticalAlignment.Top;
+        framed.Margin = big ? new Thickness(0, 0, 28, 28) : new Thickness(0, 18, 18, 0);
+        return framed;
+    }
+
+    /// <summary>
+    /// 没有推荐时（离线、没凭证、新番列表还没有）卡上铺的海报：媒体库、继续播放里有海报的番依次用，第 <paramref name="at"/> 张
+    /// （大卡用 0，右边两张用 1、2），不重复；不够时为空。
+    /// </summary>
+    private static MediaSource? FallbackPoster(State state, int at) =>
+        state.Series.Where(series => series.HasPoster).Select(series => series.Poster)
+            .Concat(state.Recents.Where(recent => recent.HasPoster).Select(recent => recent.Poster))
+            .DistinctBy(poster => poster.Url)
+            .ElementAtOrDefault(at);
+
+    /// <summary>
+    /// 没有推荐时的卡（用户 12-19：没抓到东西时不要空白）：海报虚化铺满，再放整张海报（位置同 <see cref="FramedPoster"/>）；不写字，点了没反应。
+    /// </summary>
+    private FrameworkElement PosterCard(MediaSource poster, bool big)
+    {
+        var content = new Grid();
+        content.Children.Add(new Image { Source = new BitmapImage(new Uri(poster.Url)), Stretch = Stretch.UniformToFill });
+        content.Children.Add(new Border { IsHitTestVisible = false, Background = (Brush)Resources["HomeBlur"] });
+        content.Children.Add(FramedPoster(poster, big));
+        return Card(content, null, "");
     }
 
     /// <summary>没有内容的卡：一块空的亚克力，一圈淡边、很淡的投影，什么也不放。</summary>

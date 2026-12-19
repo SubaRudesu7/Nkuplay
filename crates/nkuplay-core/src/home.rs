@@ -56,11 +56,16 @@ impl NkuplayEngine {
         when_text(at.with_timezone(&offset), now.with_timezone(&offset))
     }
 
-    /// 该挑推荐了就挑：首页出现过、有（带评分的）新番列表、还没挑过。要看的详情（评分最高的本季新番、
-    /// 口味要用的媒体库里的番）没缓存的先在后台取一遍（只取详情），取完再挑；不能取（没凭证）就直接用缓存里有的挑。
+    /// 该挑推荐了就挑：首页出现过、有新番列表、还没挑过。先用缓存里有的挑出来放上去，不等详情
+    /// （用户 12-19：没抓到东西时不要空白；没有剧照的卡是虚化的海报）。要看的详情（评分最高的本季新番、
+    /// 口味要用的媒体库里的番）没缓存的，再在后台取一遍（只取详情）；取到了补上资料和剧照，挑中的不变，
+    /// 下次启动挑的时候口味就全了。
     pub(crate) fn want_picks(&mut self) {
-        let ready = self.season.as_ref().is_some_and(|season| !season.unrated());
-        if !self.home_loaded || !ready || self.picks.is_some() || self.picks_loading {
+        if !self.home_loaded || self.season.is_none() || self.picks.is_some() {
+            return;
+        }
+        self.choose_picks();
+        if self.picks_loading || !self.details_source.available() {
             return;
         }
         let missing: Vec<i64> = self
@@ -68,14 +73,13 @@ impl NkuplayEngine {
             .into_iter()
             .filter(|id| self.details_source.cached(*id).is_none())
             .collect();
-        if missing.is_empty() || !self.details_source.available() {
-            self.choose_picks();
+        if missing.is_empty() {
             return;
         }
         self.picks_loading = true;
         let source = Arc::clone(&self.details_source);
         self.in_background(move || {
-            // 取不到的不管，挑的时候当作没有详情。
+            // 取不到的不管，当作没有详情。
             for id in missing {
                 let _ = source.prefetch(id);
             }
@@ -155,10 +159,13 @@ impl NkuplayEngine {
     }
 
     fn picks_from(&self, season: &Season) -> Vec<i64> {
+        // 列表里一部都没有评分（以前的缓存，重新取又还没取到）：当作分数一样来挑，不让首页空着；
+        // 带评分的列表到了会重挑（见 `take_season`）。
+        let unrated = season.unrated();
         let infos: HashMap<i64, BangumiDetails> = season
             .anime
             .iter()
-            .filter(|anime| anime.rating > 0.0)
+            .filter(|anime| unrated || anime.rating > 0.0)
             .filter_map(|anime| Some((anime.id, self.details_source.cached(anime.id)?.details?)))
             .collect();
         let tastes: Vec<(BangumiDetails, f64)> = self
@@ -192,7 +199,11 @@ impl NkuplayEngine {
             .map(|anime| Candidate {
                 id: anime.id,
                 title: &anime.title,
-                rating: anime.rating,
+                rating: if unrated {
+                    recommend::MIN_RATING
+                } else {
+                    anime.rating
+                },
                 details: infos.get(&anime.id),
             })
             .collect();
@@ -200,7 +211,7 @@ impl NkuplayEngine {
     }
 
     /// 挑中的推荐还没有剧照的：详情里有 TMDB 编号，就在后台取第一集的一张。
-    fn want_pick_stills(&mut self) {
+    pub(crate) fn want_pick_stills(&mut self) {
         if !self.stills.available() {
             return;
         }

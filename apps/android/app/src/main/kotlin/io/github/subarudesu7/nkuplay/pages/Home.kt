@@ -61,6 +61,7 @@ import io.github.subarudesu7.nkuplay.ui.softShadow
 import kotlinx.coroutines.delay
 import uniffi.nkuplay_protocol.Command
 import uniffi.nkuplay_protocol.HomeShow
+import uniffi.nkuplay_protocol.MediaSource
 import uniffi.nkuplay_protocol.Recent
 import uniffi.nkuplay_protocol.State
 import kotlin.math.abs
@@ -93,7 +94,14 @@ fun HomePage(state: State, send: (Command) -> Unit, play: (Command) -> Unit, onS
         item(key = "hero") {
             val show = state.hero.firstOrNull()
             Box(Modifier.padding(horizontal = 6.dp)) {
-                if (show == null) EmptyCard(Modifier.fillMaxWidth().height(252.dp), 16) else Hero(state, show, send)
+                val modifier = Modifier.fillMaxWidth().height(252.dp)
+                // 没有推荐时铺一张虚化的海报（用户 12-19：没抓到东西时不要空白），什么海报都没有才是空玻璃。
+                val fallback = if (show == null) fallbackPoster(state, 0) else null
+                when {
+                    show != null -> Hero(state, show, send)
+                    fallback != null -> PosterCard(fallback, modifier, 16, big = true)
+                    else -> EmptyCard(modifier, 16)
+                }
             }
         }
         item(key = "recents") {
@@ -103,9 +111,11 @@ fun HomePage(state: State, send: (Command) -> Unit, play: (Command) -> Unit, onS
                     // 继续播放不够两部时，空着的放推荐（按先后用 sidePicks）。
                     val pick = state.sidePicks.getOrNull(slot - state.recents.size)
                     val modifier = Modifier.weight(1f).height(110.dp)
+                    val fallback = if (recent == null && pick == null) fallbackPoster(state, 1 + slot) else null
                     when {
                         recent != null -> RecentCard(recent, modifier) { play(Command.OpenFile(recent.source)) }
                         pick != null -> PickCard(pick, modifier) { send(Command.OpenAnime(pick.animeId)) }
+                        fallback != null -> PosterCard(fallback, modifier, 14, big = false)
                         else -> EmptyCard(modifier, 14)
                     }
                 }
@@ -141,6 +151,66 @@ val NAV_CLEARANCE = 110.dp
 @Composable
 private fun EmptyCard(modifier: Modifier, radius: Int) {
     Box(modifier.glass(RoundedCornerShape(radius.dp)))
+}
+
+/**
+ * 没有推荐时（离线、没凭证、新番列表还没有）卡上铺的海报：媒体库、继续播放里有海报的番依次用，第 [at] 张
+ * （大卡用 0，下面两张用 1、2），不重复；不够时为空。
+ */
+private fun fallbackPoster(state: State, at: Int): MediaSource? =
+    (state.series.filter { it.hasPoster }.map { it.poster } + state.recents.filter { it.hasPoster }.map { it.poster })
+        .distinctBy { it.url }
+        .getOrNull(at)
+
+/**
+ * 没有推荐时的卡：海报虚化铺满，再放整张海报（[big] 时同大卡右下角的小海报，否则同推荐小卡右边的海报）；不写字，点了没反应。
+ */
+@Composable
+private fun PosterCard(poster: MediaSource, modifier: Modifier, radius: Int, big: Boolean) {
+    val shape = RoundedCornerShape(radius.dp)
+    Box(
+        modifier
+            .cardShadow(shape)
+            .softShadow(shape, Color(0x24000000), y = 8.dp, blur = 20.dp)
+            .clip(shape)
+            .background(Color(0xFFCCCCCC)),
+    ) {
+        BlurredPoster(poster)
+        SidePoster(poster, big)
+    }
+}
+
+/** 虚化的海报铺满（稍微放大，免得边上糊出底色），压暗一点。 */
+@Composable
+private fun BlurredPoster(poster: MediaSource) {
+    Picture(poster, Modifier.fillMaxSize().scale(1.2f).blur(24.dp, BlurredEdgeTreatment.Unbounded))
+    Box(Modifier.fillMaxSize().background(Color(0x26000000)))
+}
+
+/** 卡上的整张海报：[big] 时在大卡右下角（66×94，白描边），否则在小卡右边（58×82，淡白描边）。 */
+@Composable
+private fun BoxScope.SidePoster(poster: MediaSource, big: Boolean) {
+    val posterShape = RoundedCornerShape(6.dp)
+    Picture(
+        poster,
+        if (big) {
+            Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 16.dp, bottom = 28.dp)
+                .size(66.dp, 94.dp)
+                .softShadow(posterShape, Color(0x59000000), y = 6.dp, blur = 16.dp)
+                .clip(posterShape)
+                .border(1.5.dp, Color(0xD9FFFFFF), posterShape)
+        } else {
+            Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = 10.dp)
+                .size(58.dp, 82.dp)
+                .softShadow(posterShape, Color(0x4D000000), y = 4.dp, blur = 12.dp)
+                .clip(posterShape)
+                .border(1.dp, Color(0x4DFFFFFF), posterShape)
+        },
+    )
 }
 
 /** 卡上压字的暗角：从底边 68% 的黑往上渐隐，到卡高的 64% 处没有。 */
@@ -187,19 +257,7 @@ private fun Hero(state: State, show: HomeShow, send: (Command) -> Unit) {
             Box(Modifier.fillMaxSize()) {
                 Backdrop(shown)
                 Box(Modifier.fillMaxSize().background(SHADE))
-                if (shown.hasPoster) {
-                    val posterShape = RoundedCornerShape(6.dp)
-                    Picture(
-                        shown.poster,
-                        Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(end = 16.dp, bottom = 28.dp)
-                            .size(66.dp, 94.dp)
-                            .softShadow(posterShape, Color(0x59000000), y = 6.dp, blur = 16.dp)
-                            .clip(posterShape)
-                            .border(1.5.dp, Color(0xD9FFFFFF), posterShape),
-                    )
-                }
+                if (shown.hasPoster) SidePoster(shown.poster, big = true)
                 HeroText(shown, Modifier.align(Alignment.BottomStart).padding(start = 18.dp, end = 98.dp, bottom = 30.dp))
             }
         }
@@ -251,14 +309,13 @@ private fun HeroText(show: HomeShow, modifier: Modifier) {
     }
 }
 
-/** 推荐卡的底：有剧照铺剧照；没有时铺虚化的海报（稍微放大，免得边上糊出底色），压暗一点。 */
+/** 推荐卡的底：有剧照铺剧照；没有时铺虚化的海报。 */
 @Composable
 private fun Backdrop(show: HomeShow) {
     if (show.hasStill) {
         Picture(show.still, Modifier.fillMaxSize())
     } else if (show.hasPoster) {
-        Picture(show.poster, Modifier.fillMaxSize().scale(1.2f).blur(24.dp, BlurredEdgeTreatment.Unbounded))
-        Box(Modifier.fillMaxSize().background(Color(0x26000000)))
+        BlurredPoster(show.poster)
     }
 }
 
@@ -286,19 +343,7 @@ private fun PickCard(show: HomeShow, modifier: Modifier, onClick: () -> Unit) {
     ) {
         Backdrop(show)
         Box(Modifier.fillMaxSize().background(SHADE))
-        if (beside) {
-            val posterShape = RoundedCornerShape(6.dp)
-            Picture(
-                show.poster,
-                Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = 10.dp)
-                    .size(58.dp, 82.dp)
-                    .softShadow(posterShape, Color(0x4D000000), y = 4.dp, blur = 12.dp)
-                    .clip(posterShape)
-                    .border(1.dp, Color(0x4DFFFFFF), posterShape),
-            )
-        }
+        if (beside) SidePoster(show.poster, big = false)
         Column(Modifier.align(Alignment.BottomStart).padding(start = 12.dp, end = if (beside) 78.dp else 12.dp, bottom = 11.dp)) {
             Txt(show.title, 15.sp, weight = Weight.Bold, color = Color.White, maxLines = 1)
             val meta = meta(show)
@@ -324,11 +369,15 @@ private fun PlaceholderRow() {
     }
 }
 
-/** 最近看的一部：剧照打底，底下白字是时间、番名、“第N话 · 集名”或“第N话 · 看到 32%”；看了一部分的底边一条进度。 */
+/**
+ * 最近看的一部：剧照打底，底下白字是时间、番名、“第N话 · 集名”或“第N话 · 看到 32%”；看了一部分的底边一条进度。
+ * 剧照和离开时的画面都没有（只有海报）时，和推荐的小卡一样：海报虚化当底，右边放整张海报，字让开海报。
+ */
 @Composable
 private fun RecentCard(recent: Recent, modifier: Modifier, onClick: () -> Unit) {
     val shape = RoundedCornerShape(14.dp)
     val partial = recent.percent > 0 && !recent.finished
+    val blurred = recent.hasBackdrop && !recent.sharp && recent.hasPoster
     Box(
         modifier
             .cardShadow(shape)
@@ -337,9 +386,10 @@ private fun RecentCard(recent: Recent, modifier: Modifier, onClick: () -> Unit) 
             .background(Color(0xFFCCCCCC))
             .clickable(interactionSource = null, indication = null, onClick = onClick),
     ) {
-        if (recent.hasBackdrop) Picture(recent.backdrop, Modifier.fillMaxSize())
+        if (blurred) BlurredPoster(recent.poster) else if (recent.hasBackdrop) Picture(recent.backdrop, Modifier.fillMaxSize())
         Box(Modifier.fillMaxSize().background(SHADE))
-        Column(Modifier.align(Alignment.BottomStart).padding(start = 12.dp, end = 12.dp, bottom = 11.dp)) {
+        if (blurred) SidePoster(recent.poster, big = false)
+        Column(Modifier.align(Alignment.BottomStart).padding(start = 12.dp, end = if (blurred) 78.dp else 12.dp, bottom = 11.dp)) {
             if (recent.`when`.isNotEmpty()) {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(NkIcons.History, 11.dp, Color(0xD9FFFFFF))

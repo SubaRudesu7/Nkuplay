@@ -14,6 +14,7 @@ mod network;
 mod picture;
 mod playback;
 mod player;
+mod recommend;
 pub mod runtime;
 mod schedule;
 mod settings;
@@ -67,6 +68,8 @@ enum Arrival {
     Thumb(String, u32, PathBuf),
     /// 首页大图要的剧照下载好了。
     HomeStills,
+    /// 挑推荐要的详情取完了（取不到的不管）。
+    PickDetails,
     /// 视频（第一项）离开时的画面存好了；第三项是它几乎全黑。
     Shot(String, PathBuf, bool),
     /// 以前存下的画面，各是不是几乎全黑。
@@ -289,12 +292,20 @@ pub struct NkuplayEngine {
     playing: Option<(String, Instant)>,
     /// 继续观看卡片上的画面存在哪里；没有时不存。
     shots: Option<PathBuf>,
-    /// 首页大卡正在显示的那部番（媒体库里的编号）。
+    /// 首页大卡正在显示的那部推荐（弹弹play 的作品编号）。
     hero_key: Option<i64>,
-    /// 首页大卡轮播的每一部番。
+    /// 首页大卡轮播的每一部推荐。
     hero_shows: Vec<HomeShow>,
-    /// 大卡用的剧照：作品编号到图片；查过没有的记成空。
-    series_stills: HashMap<i64, Option<PathBuf>>,
+    /// 首页推荐挑中的作品编号，大卡的在前、小卡的在后；还没挑时为空。一次启动里不变，换季才重挑。
+    picks: Option<Vec<i64>>,
+    /// 正在后台取挑推荐要的详情。
+    picks_loading: bool,
+    /// 挑推荐的随机种子，每次启动不一样。
+    seed: u64,
+    /// 推荐卡的内容（编号另填）：读一次缓存就记下，缓存里的详情或剧照变了清掉。
+    pick_cards: HashMap<i64, HomeShow>,
+    /// 推荐用的剧照：作品编号到图片；查过没有的记成空。
+    pick_stills: HashMap<i64, Option<PathBuf>>,
     /// 首页大图用的剧照：作品编号和集数到图片；查过没有的记成空，免得反复读文件。
     hero_stills: HashMap<(i64, u32), Option<PathBuf>>,
     /// 作品的类别，也是查过就记下。
@@ -582,6 +593,7 @@ impl NkuplayEngine {
                 recent_count: 0,
                 hero: Vec::new(),
                 hero_dots: Vec::new(),
+                side_picks: Vec::new(),
                 // 记号在 0、380 和 410：滚到 400 左右报 102。“继续播放”的标题在 450，再滚就到顶栏下面了。
                 home_marks: [(100, 380.0), (101, 30.0), (102, 1.0)]
                     .map(|(id, height)| HomeMark { id, height })
@@ -788,7 +800,13 @@ impl NkuplayEngine {
             shots: sources.shots,
             hero_key: None,
             hero_shows: Vec::new(),
-            series_stills: HashMap::new(),
+            picks: None,
+            picks_loading: false,
+            seed: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |since| since.as_nanos() as u64),
+            pick_cards: HashMap::new(),
+            pick_stills: HashMap::new(),
             hero_stills: HashMap::new(),
             kinds: HashMap::new(),
             home_loaded: false,
@@ -1019,7 +1037,8 @@ impl NkuplayEngine {
     /// 缓存里的详情或剧照变了：首页记下的重新查。
     fn forget_looked_up(&mut self) {
         self.hero_stills.clear();
-        self.series_stills.clear();
+        self.pick_stills.clear();
+        self.pick_cards.clear();
         self.kinds.clear();
     }
 
@@ -1720,6 +1739,11 @@ impl NkuplayEngine {
     }
 
     fn take_season(&mut self, season: Season) {
+        // 换了一季，或上次一部也没挑出来，首页推荐重挑；同一季重新取的不重挑（一次启动里不变）。
+        let same = self.season.as_ref().is_some_and(|old| old.id == season.id);
+        if !same || self.picks.as_ref().is_some_and(Vec::is_empty) {
+            self.picks = None;
+        }
         self.state.shin = ShinStatus::Loaded;
         self.state.shin_outdated = season.id < self.today.season();
         let (year, month) = season.id.split_at_checked(4).unwrap_or(("", ""));
@@ -1730,6 +1754,7 @@ impl NkuplayEngine {
         self.publish_shin();
         self.publish_today();
         self.want_subjects();
+        self.want_picks();
     }
 
     /// 播出时间按 AniDB 编号对不上的新番：读出这一季记下的 Bangumi 条目编号，还不知道的在后台
@@ -2027,7 +2052,14 @@ impl nkuplay_protocol::Commands for NkuplayEngine {
             return Ok(());
         }
         match self.shin_source.cached() {
-            Some(season) => self.take_season(season),
+            Some(season) => {
+                // 以前的版本存的列表没有评分（首页推荐要用）：先照样显示，在后台重新取一次。
+                let unrated = season.unrated();
+                self.take_season(season);
+                if unrated {
+                    self.download_shin();
+                }
+            }
             None => self.download_shin(),
         }
         Ok(())
@@ -2186,11 +2218,13 @@ impl nkuplay_protocol::Commands for NkuplayEngine {
         self.home_loaded = true;
         self.load_airtimes();
         self.look_at_shots();
+        // 推荐：有新番列表就挑（要的详情没缓存时先在后台取），挑中的顺便取剧照。
+        self.want_picks();
         if !self.stills.available() {
             return Ok(());
         }
         // 详情已经在缓存里的番，取它最近看的那一集的一张剧照；不为此向弹弹play 发请求。
-        let mut wanted: Vec<(i64, u32, u32)> = self
+        let wanted: Vec<(i64, u32, u32)> = self
             .library
             .watching()
             .into_iter()
@@ -2200,8 +2234,6 @@ impl nkuplay_protocol::Commands for NkuplayEngine {
                 Some((tv, season, episode))
             })
             .collect();
-        // 大卡轮播的媒体库番：还没有剧照的取第一集的。
-        wanted.extend(self.wanted_series_stills());
         if wanted.is_empty() {
             return Ok(());
         }
@@ -2807,6 +2839,11 @@ impl nkuplay_protocol::Engine for NkuplayEngine {
                 Arrival::HomeStills => {
                     self.forget_looked_up();
                     self.publish_library();
+                }
+                Arrival::PickDetails => {
+                    self.picks_loading = false;
+                    self.forget_looked_up();
+                    self.choose_picks();
                 }
                 Arrival::Stills(key, found) => {
                     self.forget_looked_up();
@@ -3647,37 +3684,179 @@ mod tests {
         assert!(!engine.state.detail_fixed);
     }
 
-    #[test]
-    fn the_home_card_pages_through_the_shows_in_the_library() {
-        let mut engine = engine(None, at_once);
-        assert!(engine.state.hero.is_empty());
-        engine.step_hero(1).unwrap();
-        // 继续播放里的视频不上大卡，媒体库里的番才上。
-        engine.open_file(MediaSource::file("C:/a.mkv")).unwrap();
-        assert!(engine.state.hero.is_empty());
-        let anime = shows("home-hero");
-        engine.add_folder(MediaSource::file(&anime.0)).unwrap();
-        engine.wake();
-        assert_eq!(engine.state.hero_dots.len(), 2);
-        let at = |engine: &NkuplayEngine| engine.state.hero[0].id;
-        engine.show_hero(1).unwrap();
-        engine.step_hero(1).unwrap();
-        assert_eq!(at(&engine), 2);
-        assert!(engine.state.hero_dots[1].on);
-        engine.step_hero(1).unwrap();
-        assert_eq!(at(&engine), 1);
-        engine.step_hero(-1).unwrap();
-        assert_eq!(at(&engine), 2);
-        // 点开的是媒体库里的那部番；没有剧照（没缓存过详情）时界面用海报。
-        let shown = &engine.state.hero[0];
-        assert_eq!(
-            engine.state.series[shown.series_id as usize - 1].title,
-            shown.title
+    /// 新番来自假弹弹play（`list`），详情来自另一个假弹弹play（存在 `cache` 里）、种子固定的引擎。
+    fn engine_with_season(
+        list: Vec<nkuplay_dandanplay::BangumiIntro>,
+        api: details::tests::ManyApi,
+        cache: &Path,
+    ) -> NkuplayEngine {
+        let mut engine = NkuplayEngine::new(
+            None,
+            Sources {
+                shin: shin::Source::new(
+                    Some(Box::new(shin::tests::FakeApi {
+                        list,
+                        ..shin::tests::FakeApi::default()
+                    })),
+                    None,
+                ),
+                details: details::Source::new(Some(Box::new(api)), Some(cache.join("bangumi"))),
+                ..no_sources()
+            },
+            library::Store::new(None),
+            today(),
+            at_once,
         );
-        assert!(!shown.has_still);
+        engine.seed = 7;
+        engine
+    }
+
+    /// 本季十部有评分的新番（6.2 到 8.0 分，都有详情），外加一部续作（前作不在媒体库）和一部没人评的。
+    fn season_of_ten() -> (
+        Vec<nkuplay_dandanplay::BangumiIntro>,
+        details::tests::ManyApi,
+    ) {
+        use shin::tests::rated;
+        let mut list: Vec<_> = (1..=10)
+            .map(|id| rated(id, &format!("新番{id}"), 6.0 + id as f64 * 0.2))
+            .collect();
+        list.push(rated(11, "某部番 第二季", 9.0));
+        list.push(rated(12, "还没开播", 0.0));
+        let details = (1..=10)
+            .map(|id| {
+                let title = format!("新番{id}");
+                (id, details::tests::named(id, &title, &[("日常", 100)]))
+            })
+            .collect();
+        (
+            list,
+            details::tests::ManyApi {
+                details,
+                ..details::tests::ManyApi::default()
+            },
+        )
+    }
+
+    #[test]
+    fn the_home_card_pages_through_picks_from_the_season() {
+        let cache = Scratch::named("home-picks");
+        let (list, api) = season_of_ten();
+        let calls = Arc::clone(&api.calls);
+        let mut engine = engine_with_season(list.clone(), api, &cache.0);
+        engine.load_shin().unwrap();
+        // 首页还没出现：不挑，也不为它取详情。
+        assert!(engine.state.hero.is_empty());
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        engine.load_home().unwrap();
+        engine.wake();
+        // 有评分的都取了详情（只取详情），没人评的不取。
+        assert_eq!(calls.load(Ordering::SeqCst), 11);
+        assert_eq!(engine.state.hero_dots.len(), 6);
+        assert_eq!(engine.state.side_picks.len(), 2);
+        let mut picked: Vec<i64> = engine
+            .hero_shows
+            .iter()
+            .chain(&engine.state.side_picks)
+            .map(|show| show.anime_id)
+            .collect();
+        // 前作不在媒体库的续作和没人评的不推；一共 8 部，不重复。
+        assert!(!picked.contains(&11) && !picked.contains(&12));
+        picked.sort();
+        picked.dedup();
+        assert_eq!(picked.len(), 8);
+        // 卡上的资料来自详情；没有剧照时界面用海报。
+        let shown = engine.state.hero[0].clone();
+        assert_eq!(shown.title, format!("新番{}", shown.anime_id));
+        assert_eq!(shown.kind, "TV动画");
+        assert_eq!(shown.premiere, "2026年7月5日");
+        assert!(!shown.summary.is_empty());
+        assert!(shown.has_poster && !shown.has_still);
+        // 翻页：往后、往前绕回去、点翻页点。
+        engine.step_hero(1).unwrap();
+        assert!(engine.state.hero_dots[1].on);
+        engine.step_hero(-2).unwrap();
+        assert!(engine.state.hero_dots[5].on);
+        engine.show_hero(1).unwrap();
+        assert_eq!(engine.state.hero[0].anime_id, shown.anime_id);
         // 没有的编号什么也不做。
         engine.show_hero(9).unwrap();
-        assert_eq!(at(&engine), 2);
+        assert_eq!(engine.state.hero[0].anime_id, shown.anime_id);
+        // 一次启动里不变：重新取同一季的列表，推荐还是这些。
+        let before = engine.hero_shows.clone();
+        engine.refresh_shin().unwrap();
+        engine.wake();
+        assert_eq!(engine.hero_shows, before);
+        // 下次启动：详情都在缓存里了，不再取；种子一样就挑出一样的。
+        let (_, again) = season_of_ten();
+        let calls = Arc::clone(&again.calls);
+        let mut next = engine_with_season(list, again, &cache.0);
+        next.load_shin().unwrap();
+        next.load_home().unwrap();
+        next.wake();
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert_eq!(next.hero_shows, before);
+    }
+
+    #[test]
+    fn a_sequel_of_a_show_already_watched_comes_first_and_the_show_itself_is_left_out() {
+        use shin::tests::rated;
+        let cache = Scratch::named("home-sequel");
+        let list = vec![
+            rated(1, "某部番", 7.5),
+            rated(20, "某部番 第二季", 7.0),
+            rated(30, "别的番", 6.5),
+            rated(31, "又一部", 6.2),
+        ];
+        let mut engine = engine_with_season(list, details::tests::ManyApi::default(), &cache.0);
+        engine.open_file(MediaSource::file("C:/a.mkv")).unwrap();
+        let url = engine.state.recents[0].source.url.clone();
+        engine
+            .library
+            .identified(&url, 1, "某部番", "第1话 开始", None);
+        engine.save_library();
+        engine.load_shin().unwrap();
+        engine.load_home().unwrap();
+        engine.wake();
+        let picked: Vec<i64> = engine.hero_shows.iter().map(|show| show.anime_id).collect();
+        assert_eq!(picked[0], 20);
+        assert!(!picked.contains(&1));
+        assert_eq!(picked.len(), 3);
+        // 继续播放只有一部：右边空着的那张没有推荐可放了（都在大卡上）。
+        assert!(engine.state.side_picks.is_empty());
+    }
+
+    #[test]
+    fn an_old_cached_season_without_ratings_is_fetched_again_for_the_picks() {
+        let cache = Scratch::named("home-old-shin");
+        std::fs::write(
+            cache.0.join("shin.json"),
+            r#"{"id":"202610","anime":[{"id":1,"title":"新番","day":0,"poster":null}]}"#,
+        )
+        .unwrap();
+        let api = shin::tests::FakeApi {
+            list: vec![shin::tests::rated(1, "新番", 7.0)],
+            ..shin::tests::FakeApi::default()
+        };
+        let calls = Arc::clone(&api.calls);
+        let mut engine = NkuplayEngine::new(
+            None,
+            Sources {
+                shin: shin::Source::new(Some(Box::new(api)), Some(cache.0.clone())),
+                ..no_sources()
+            },
+            library::Store::new(None),
+            today(),
+            at_once,
+        );
+        engine.load_home().unwrap();
+        engine.load_shin().unwrap();
+        // 缓存里的列表照样显示着，同时重新取了一次。
+        assert_eq!(engine.state.shin, ShinStatus::Loading);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert!(engine.state.hero.is_empty());
+        engine.wake();
+        // 没有详情来源也照样按评分挑。
+        assert_eq!(engine.state.hero[0].anime_id, 1);
     }
 
     #[test]

@@ -115,8 +115,9 @@ pub(crate) struct SearchEpisodesBody {
     pub animes: Vec<SearchedAnime>,
 }
 
-/// 新番列表里的一部作品（`GET /api/v2/bangumi/shin` 的 `BangumiIntro`）。
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+/// 新番列表里的一部作品（`GET /api/v2/bangumi/shin` 的 `BangumiIntro`）；作品详情里的关联作品也是它。
+/// 关联作品跟着详情存进缓存文件，所以能序列化。
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BangumiIntro {
     pub anime_id: i64,
@@ -224,6 +225,9 @@ pub struct BangumiDetails {
     pub tags: Vec<BangumiTag>,
     #[serde(default, deserialize_with = "null_as_default")]
     pub online_databases: Vec<OnlineDatabase>,
+    /// 同系列的前作、续作（还没开播的评分是 0）。以前存的缓存里没有，读成空的。
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub relateds: Vec<BangumiIntro>,
     #[serde(default)]
     pub is_on_air: bool,
     /// 综合评分，0 到 10。
@@ -452,7 +456,9 @@ mod tests {
                     ],
                     "summary": "很久很久以前", "intro": "", "metadata": ["话数: 12"],
                     "ratingDetails": {"弹弹play连载中评分": 9.11, "Bangumi评分": 6.4, "空": null},
-                    "relateds": [], "similars": null,
+                    "relateds": [{"animeId": 17947, "animeTitle": "再见，拉拉 前篇", "rating": 7.4,
+                                  "isOnAir": false, "airDay": 0, "imageUrl": null}],
+                    "similars": null,
                     "tags": [{"id": 2, "name": "恋爱", "count": 825}],
                     "onlineDatabases": [{"name": "TMDB", "url": "https://www.themoviedb.org/tv/295071"}],
                     "trailers": [],
@@ -477,6 +483,8 @@ mod tests {
             ]
         );
         assert_eq!(details.tags[0].name, "恋爱");
+        assert_eq!(details.relateds[0].anime_id, 17947);
+        assert_eq!(details.relateds[0].rating, 7.4);
         // 存进缓存再读回来，内容不变。
         let stored = serde_json::to_string(&details).unwrap();
         assert_eq!(

@@ -121,16 +121,40 @@ impl Source {
             details,
             comments,
         };
+        self.store(anime_id, &info);
+        Ok(info)
+    }
+
+    /// 首页推荐要看作品 `anime_id` 的标签和关联作品：缓存里没有时只取详情（不取短评），
+    /// 存成过期的，打开详情页时照常连短评一起重新取。缓存里有（不管新旧）就什么也不做。会阻塞。
+    pub fn prefetch(&self, anime_id: i64) -> Result<(), String> {
+        if self.cached(anime_id).is_some() {
+            return Ok(());
+        }
+        let api = self
+            .api
+            .as_ref()
+            .ok_or_else(|| "this build has no dandanplay credentials".to_string())?;
+        let details = api.details(anime_id).map_err(|error| error.to_string())?;
+        let info = Info {
+            saved_at: 0,
+            details,
+            comments: BangumiComments::default(),
+        };
+        self.store(anime_id, &info);
+        Ok(())
+    }
+
+    /// 存进缓存文件；写不进去不影响这次的结果。
+    fn store(&self, anime_id: i64, info: &Info) {
         if let Some(path) = self.file(anime_id) {
-            // 缓存写不进去不影响这次的结果。
             if let Some(folder) = path.parent() {
                 let _ = std::fs::create_dir_all(folder);
             }
-            if let Ok(bytes) = serde_json::to_vec(&info) {
+            if let Ok(bytes) = serde_json::to_vec(info) {
                 let _ = std::fs::write(path, bytes);
             }
         }
-        Ok(info)
     }
 }
 
@@ -640,8 +664,44 @@ pub(crate) mod tests {
                     url: "https://www.themoviedb.org/tv/295071".into(),
                 },
             ],
+            relateds: Vec::new(),
             is_on_air: false,
             rating: 6.9,
+        }
+    }
+
+    /// 作品 `id`、名字 `title`、标签是 `tags`（名字和打这个标签的人数）的详情；别的和 [`lara`] 一样。
+    pub(crate) fn named(id: i64, title: &str, tags: &[(&str, i64)]) -> BangumiDetails {
+        BangumiDetails {
+            anime_id: id,
+            anime_title: title.into(),
+            tags: tags
+                .iter()
+                .map(|(name, count)| BangumiTag {
+                    name: (*name).into(),
+                    count: *count,
+                })
+                .collect(),
+            online_databases: Vec::new(),
+            ..lara()
+        }
+    }
+
+    /// 假的弹弹play：每部作品各有各的详情（没有的作品应答“没有这部”），并数取了几次详情。
+    #[derive(Default)]
+    pub(crate) struct ManyApi {
+        pub details: std::collections::HashMap<i64, BangumiDetails>,
+        pub calls: Arc<AtomicUsize>,
+    }
+
+    impl Api for ManyApi {
+        fn details(&self, anime_id: i64) -> Result<Option<BangumiDetails>, Error> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(self.details.get(&anime_id).cloned())
+        }
+
+        fn comments(&self, _anime_id: i64) -> Result<BangumiComments, Error> {
+            Ok(BangumiComments::default())
         }
     }
 
@@ -946,5 +1006,24 @@ pub(crate) mod tests {
                 .contains("timed out")
         );
         assert!(Source::new(None, None).download(18643, 1).is_err());
+    }
+
+    #[test]
+    fn a_prefetch_keeps_only_the_details_and_counts_as_stale() {
+        let folder = std::env::temp_dir().join(format!("nkuplay-prefetch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let api = FakeApi::lara();
+        let calls = Arc::clone(&api.calls);
+        let source = Source::new(Some(Box::new(api)), Some(folder.clone()));
+        source.prefetch(18643).unwrap();
+        let info = source.cached(18643).unwrap();
+        assert_eq!(info.details.as_ref().unwrap().anime_title, "再见，拉拉");
+        assert!(info.comments.comments.is_empty());
+        // 存成过期的：打开详情页时照常连短评一起重新取。
+        assert!(!info.fresh(10 * 24 * 3600));
+        // 缓存里有了就不再取。
+        source.prefetch(18643).unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        let _ = std::fs::remove_dir_all(&folder);
     }
 }

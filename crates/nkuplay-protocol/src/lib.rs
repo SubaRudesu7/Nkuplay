@@ -306,14 +306,14 @@ pub struct Recent {
     pub finished: bool,
 }
 
-/// 首页大卡轮播的一部番（媒体库里的，按媒体库的排序）。
+/// 首页推荐的一部本季新番：大卡轮播的，或右边小卡空着时放的（卡上不写推荐理由）。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ffi", derive(uniffi::Record))]
 pub struct HomeShow {
-    /// 翻页点的编号，从 1 起。
+    /// 大卡里是翻页点的编号，小卡里是第几张，都从 1 起。
     pub id: i64,
-    /// 媒体库里的编号（`OpenSeries` 用）。
-    pub series_id: i64,
+    /// 弹弹play 的作品编号（点开用 `OpenAnime`）。
+    pub anime_id: i64,
     pub title: String,
     /// 卡底：这部番的一张 TMDB 剧照（横图）；`has_still` 为假时没有剧照，界面用海报代替。
     pub still: MediaSource,
@@ -1013,10 +1013,12 @@ pub struct State {
     pub recents: Vec<Recent>,
     /// `recents` 的个数。
     pub recent_count: i64,
-    /// 首页大卡正在显示的那一部：没有或一个。
+    /// 首页大卡正在显示的那一部推荐：没有或一个。
     pub hero: Vec<HomeShow>,
-    /// 大卡的翻页点，媒体库里每部番一个。
+    /// 大卡的翻页点，每部推荐一个（最多 6 个）。
     pub hero_dots: Vec<HeroDot>,
+    /// 右边两张卡空着（继续播放不够两部）时放的推荐，按先后用；最多两部，不和大卡里的重复。
+    pub side_picks: Vec<HomeShow>,
     /// 首页大图旁的记号：到了 102，大图就滚出去了。
     pub home_marks: Vec<HomeMark>,
 
@@ -1350,7 +1352,7 @@ commands! {
     /// 背景固定一张（`fixed` 为真），或轮换。每部番各记各的。
     SetBackdropFixed => fn set_backdrop_fixed(fixed: bool);
 
-    /// 首页出现：为继续播放和大卡里的番准备剧照。
+    /// 首页出现：从本季新番里挑推荐（要先有新番列表，没缓存的详情在后台取），为推荐和继续播放准备剧照。
     LoadHome => fn load_home();
 
     /// 首页大卡换成翻页点编号为 `id` 的那一部。

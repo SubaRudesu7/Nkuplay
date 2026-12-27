@@ -42,14 +42,10 @@ public sealed partial class PlayerView : UserControl
     /// <summary>上下栏收起时指针也藏起来；这里记着藏没藏，好成对地显示回来。</summary>
     private bool cursorHidden;
     /// <summary>
-    /// 上次算动了时鼠标指针在屏幕上的位置（像素）；收起上下栏时也记成那一刻的。不用播放页里的坐标：指针没动，
-    /// 系统也会在藏指针、换页、进出全屏后补发“移动”，播放页挪了位置时按它里面的坐标比，就会当成动了。
+    /// 上次算动了时鼠标在屏幕上的位置（像素），收起上下栏时也记一次。鼠标离开它 <see cref="MoveDistance"/> 像素才算动了：
+    /// 放着不动它也会自己抖一两个像素，系统还会给没动的指针补发“移动”；不用播放页里的坐标，进出全屏时它会变。
     /// </summary>
     private ScreenPoint lastPointer;
-    /// <summary>
-    /// 鼠标离开 <see cref="lastPointer"/> 这么多像素才算动了：放着不动它也会自己抖一两个像素，
-    /// 沉浸时不能因为这个把指针和上下栏叫回来。
-    /// </summary>
     private const int MoveDistance = 5;
     private bool overBar;
     private int openFlyouts;
@@ -160,7 +156,7 @@ public sealed partial class PlayerView : UserControl
         Fullscreen.Content = Icon(fullscreen ? "exit_fullscreen" : "fullscreen", 22);
         ToolTipService.SetToolTip(Fullscreen, fullscreen ? "退出全屏" : "全屏");
         ToolTipService.SetToolTip(Back, fullscreen ? "退出全屏" : "返回");
-        // 进出全屏时系统会把指针换回箭头（用快捷键时上下栏是收着的）：上下栏一起出来，过一会儿再一起收。
+        // 进出全屏时系统会把指针换回箭头：上下栏一起出来，过一会儿再一起收。
         if (Visibility == Visibility.Visible)
         {
             Active();
@@ -330,16 +326,9 @@ public sealed partial class PlayerView : UserControl
             ToolTipService.SetToolTip(PlayPause, playing ? "暂停" : "播放");
         }
 
-        // 指针和上下栏一起出来、一起收：指针在窗口的边框、标题栏上时藏不了，上下栏就得在；指针停在那里和停在栏上一样，不收。
-        var onFrame = OverFrame();
-        if (onFrame && !barsShown)
-        {
-            Active();
-        }
-
         // 一会儿不动就收起上下栏；指针在栏上、弹出层开着、正在拖进度条时不收。
         var stay = TimeSpan.FromSeconds(Math.Max(1, state.BarStay));
-        var busy = overBar || onFrame || openFlyouts > 0 || seeking || PanelOpen || Match.Visibility == Visibility.Visible;
+        var busy = overBar || openFlyouts > 0 || seeking || PanelOpen || Match.Visibility == Visibility.Visible;
         if (barsShown && !busy && now - lastInput > stay)
         {
             ShowBars(false);
@@ -389,7 +378,7 @@ public sealed partial class PlayerView : UserControl
         Send(new Command.Seek(Seek.Value));
     }
 
-    /// <summary>显示或收起上下栏；收起时（沉浸）指针也藏起来，鼠标挪开一点就回来（见 <see cref="OnPointerMoved"/>）。</summary>
+    /// <summary>上下栏和指针一起显示、一起收起（沉浸）；鼠标一动就一起回来。</summary>
     private void ShowBars(bool shown)
     {
         barsShown = shown;
@@ -400,19 +389,15 @@ public sealed partial class PlayerView : UserControl
         }
         if (!shown)
         {
-            // 从藏起来的这一刻起算：指针进播放页以后一直没动过时，lastPointer 还是以前的，藏指针后补发的“移动”会被当成动了。
             GetCursorPos(out lastPointer);
         }
         HideCursor(!shown);
     }
 
     /// <summary>
-    /// 藏起或显示指针（原来上下栏收起时只是把栏变透明，指针一直在：沉浸时指针不藏的原因）。
-    /// 指针归 WinUI 管，Win32 的 ShowCursor、SetCursor 不起作用（试过：计数变了，指针还在），
-    /// 所以换成一个透明的光标，显示时换回默认。
-    /// 只设 ProtectedCursor 不够：WinUI 要等指针动了才重新看指针在哪个元素上，进播放页以后指针一直没动的话，
-    /// 它还当指针停在原来那一页上，播放页的光标不起作用，沉浸时指针就不藏。所以同时直接设给整个窗口内容的指针源，
-    /// 指针动了以后再由 WinUI 按指针下面的元素管。
+    /// 藏起或显示指针：藏的时候换成一个透明的光标（指针归 WinUI 管，Win32 的 ShowCursor、SetCursor 不起作用）。
+    /// WinUI 只在收到鼠标消息时才按指针下面的元素换光标（源码 CInputServices::UpdateCursor），鼠标不动就不换，
+    /// 所以让系统在原地补发一条：SetCursorPos 设到原来的位置也会发。它不算用户动了（见 <see cref="OnPointerMoved"/>）。
     /// </summary>
     private void HideCursor(bool hide)
     {
@@ -422,25 +407,11 @@ public sealed partial class PlayerView : UserControl
         }
         cursorHidden = hide;
         ProtectedCursor = hide ? Blank : null;
-        var cursor = hide ? Blank : Arrow;
-        if (cursor is null || XamlRoot?.ContentIsland is not { } island)
+        if (GetCursorPos(out var at))
         {
-            return;
-        }
-        try
-        {
-            InputPointerSource.GetForIsland(island).Cursor = cursor;
-        }
-        catch (Exception)
-        {
-            // 取不到指针源时只靠 ProtectedCursor（指针动过以后照样能藏）。
+            SetCursorPos(at.X, at.Y);
         }
     }
-
-    private static InputCursor? arrow;
-
-    /// <summary>默认的箭头光标。</summary>
-    private static InputCursor Arrow => arrow ??= InputSystemCursor.Create(InputSystemCursorShape.Arrow);
 
     private static InputCursor? blank;
 
@@ -476,12 +447,9 @@ public sealed partial class PlayerView : UserControl
         }
     }
 
-    /// <summary>
-    /// 指针动了：叫出上下栏，停留的时间重新算。鼠标（触控板）要在屏幕上离开上次算动了的地方 <see cref="MoveDistance"/> 像素才算，
-    /// 自己抖、系统补发的“移动”都不算；触摸和笔碰到画面就算。
-    /// </summary>
     private void OnPointerMoved(object sender, PointerRoutedEventArgs e)
     {
+        // 触摸和笔碰到画面就算；鼠标要真的挪开了才算（见 lastPointer）。
         if (e.Pointer.PointerDeviceType is PointerDeviceType.Mouse or PointerDeviceType.Touchpad)
         {
             if (!GetCursorPos(out var at)
@@ -492,27 +460,6 @@ public sealed partial class PlayerView : UserControl
             lastPointer = at;
         }
         Active();
-    }
-
-    /// <summary>
-    /// 指针在窗口的边框或标题栏上。窗口模式时顶栏空着的地方（<see cref="DragArea"/>）能拖窗口，就是标题栏：
-    /// 那里的指针归系统管，播放页藏不了它，也收不到那里的“移动”。全屏时没有标题栏，不会在那上面。
-    /// </summary>
-    private bool OverFrame()
-    {
-        if (window is null || window.IsFullscreen || !GetCursorPos(out var at))
-        {
-            return false;
-        }
-        var handle = WinRT.Interop.WindowNative.GetWindowHandle(window);
-        if (GetAncestor(WindowFromPoint(at), RootWindow) != handle)
-        {
-            // 指针在别的窗口上。
-            return false;
-        }
-        // 2 是标题栏，10 到 17 是四边和四角（1 是窗口里面）。
-        var hit = SendMessage(handle, HitTest, IntPtr.Zero, (at.Y << 16) | (at.X & 0xFFFF)).ToInt64();
-        return hit is 2 or (>= 10 and <= 17);
     }
 
     private void OnBarEntered(object sender, PointerRoutedEventArgs e) => overBar = true;
@@ -686,7 +633,7 @@ public sealed partial class PlayerView : UserControl
 
     private void OnRightTapped(object sender, RightTappedRoutedEventArgs e)
     {
-        // 菜单一开指针就看得见了，上下栏一起出来（菜单开着时不收）。
+        // 菜单一开指针就看得见了，上下栏一起出来。
         Active();
         var playing = engine?.Playback.Phase is PlayPhase.Playing or PlayPhase.Buffering;
         var menu = new MenuFlyout();
@@ -883,17 +830,5 @@ public sealed partial class PlayerView : UserControl
     private static extern bool GetCursorPos(out ScreenPoint point);
 
     [DllImport("user32.dll")]
-    private static extern IntPtr WindowFromPoint(ScreenPoint point);
-
-    /// <summary>GetAncestor 的 GA_ROOT：最外层的窗口（WinUI 的内容在里面的子窗口上）。</summary>
-    private const uint RootWindow = 2;
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr GetAncestor(IntPtr window, uint flags);
-
-    /// <summary>WM_NCHITTEST：问窗口某个屏幕位置在它的哪一部分上。</summary>
-    private const uint HitTest = 0x0084;
-
-    [DllImport("user32.dll", EntryPoint = "SendMessageW")]
-    private static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+    private static extern bool SetCursorPos(int x, int y);
 }

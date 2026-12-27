@@ -149,7 +149,21 @@ public sealed partial class PlayerView : UserControl
     }
 
     /// <summary>窗口关闭时：放开画面。</summary>
-    internal void Release() => DetachVideo();
+    internal void Release()
+    {
+        // 窗口一关画面就没了，每一帧的检查（指针、焦点）不能再做：会抛异常，整个应用被系统强行结束。
+        StopRendering();
+        DetachVideo();
+    }
+
+    private void StopRendering()
+    {
+        if (rendering)
+        {
+            rendering = false;
+            CompositionTarget.Rendering -= OnRendering;
+        }
+    }
 
     internal void FullscreenChanged(bool fullscreen)
     {
@@ -222,11 +236,7 @@ public sealed partial class PlayerView : UserControl
         }
         else
         {
-            if (rendering)
-            {
-                rendering = false;
-                CompositionTarget.Rendering -= OnRendering;
-            }
+            StopRendering();
             DetachVideo();
             ClosePanel();
             HideVolumeHint();
@@ -341,6 +351,8 @@ public sealed partial class PlayerView : UserControl
     /// 播放页开着时把键盘焦点留在播放页里。WinUI 只把按键交给有焦点的元素，窗口里没有焦点时快捷键就没用，
     /// 要点一下画面才好：首页的卡片拿不到焦点，详情页点过的那一集重建后焦点会丢，播放页刚显示时也常拿不到焦点。
     /// 所以每 0.1 秒看一次，焦点不在播放页里就拿回来；弹出层开着时不抢（一抢它就关了）。
+    /// 别的程序还会把键盘焦点设到窗口外框上（NVIDIA 悬浮窗弹提示时就会），WinUI 只在窗口重新激活时才交还给画面，
+    /// 这时元素的焦点看着还在，按键却到不了，所以连它一起看；窗口不在前台时不拿，不和别的窗口抢。
     /// </summary>
     private void KeepFocus()
     {
@@ -348,6 +360,11 @@ public sealed partial class PlayerView : UserControl
             || VisualTreeHelper.GetOpenPopupsForXamlRoot(XamlRoot).Count > 0)
         {
             return;
+        }
+        var keyboard = InputFocusController.GetForIsland(XamlRoot.ContentIsland);
+        if (!keyboard.HasFocus && GetForegroundWindow() == WindowHandle)
+        {
+            keyboard.TrySetFocus();
         }
         if (FocusManager.GetFocusedElement(XamlRoot) is UIElement focused && IsMine(focused))
         {
@@ -423,18 +440,19 @@ public sealed partial class PlayerView : UserControl
     /// <summary>指针停在标题栏能拖动的地方、窗口按钮、边框上：那里的指针归系统管，藏不了，所以上下栏也不收。</summary>
     private bool OverFrame()
     {
-        if (window is null || !GetCursorPos(out var at))
+        if (!GetCursorPos(out var at))
         {
             return false;
         }
         var under = WindowFromPoint(at);
-        return under != ContentWindow && GetAncestor(under, RootWindow) == WinRT.Interop.WindowNative.GetWindowHandle(window);
+        return under != ContentWindow && GetAncestor(under, RootWindow) == WindowHandle;
     }
 
+    /// <summary>主窗口的句柄（整个窗口，包括标题栏和边框）。</summary>
+    private nint WindowHandle => window is null ? 0 : WinRT.Interop.WindowNative.GetWindowHandle(window);
+
     /// <summary>窗口里放 WinUI 内容的那个子窗口（标题栏能拖动的地方是另一个）。</summary>
-    private nint ContentWindow => window is null
-        ? 0
-        : FindWindowExW(WinRT.Interop.WindowNative.GetWindowHandle(window), 0, "Microsoft.UI.Content.DesktopChildSiteBridge", null);
+    private nint ContentWindow => FindWindowExW(WindowHandle, 0, "Microsoft.UI.Content.DesktopChildSiteBridge", null);
 
     /// <summary>把鼠标挪到屏幕上的这个位置（像素），算一次真的鼠标输入。系统要的坐标是整个桌面（所有屏幕）的 65536 分之几。</summary>
     private static void MoveMouse(int x, int y)
@@ -895,6 +913,9 @@ public sealed partial class PlayerView : UserControl
 
     [DllImport("user32.dll")]
     private static extern nint GetAncestor(nint window, uint which);
+
+    [DllImport("user32.dll")]
+    private static extern nint GetForegroundWindow();
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern nint FindWindowExW(nint parent, nint after, string kind, string? title);

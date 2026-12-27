@@ -330,7 +330,7 @@ public sealed partial class PlayerView : UserControl
         // 一会儿不动就收起上下栏；指针在栏上、弹出层开着、正在拖进度条时不收。
         var stay = TimeSpan.FromSeconds(Math.Max(1, state.BarStay));
         var busy = overBar || openFlyouts > 0 || seeking || PanelOpen || Match.Visibility == Visibility.Visible;
-        if (barsShown && !busy && now - lastInput > stay)
+        if (barsShown && !busy && now - lastInput > stay && !OverFrame())
         {
             ShowBars(false);
         }
@@ -418,6 +418,17 @@ public sealed partial class PlayerView : UserControl
             MoveMouse(cursor.At.X + aside, cursor.At.Y);
             MoveMouse(cursor.At.X, cursor.At.Y);
         }
+    }
+
+    /// <summary>指针停在标题栏能拖动的地方、窗口按钮、边框上：那里的指针归系统管，藏不了，所以上下栏也不收。</summary>
+    private bool OverFrame()
+    {
+        if (window is null || !GetCursorPos(out var at))
+        {
+            return false;
+        }
+        var under = WindowFromPoint(at);
+        return under != ContentWindow && GetAncestor(under, RootWindow) == WinRT.Interop.WindowNative.GetWindowHandle(window);
     }
 
     /// <summary>窗口里放 WinUI 内容的那个子窗口（标题栏能拖动的地方是另一个）。</summary>
@@ -861,6 +872,7 @@ public sealed partial class PlayerView : UserControl
     }
 
     private const int CursorShowing = 1;
+    private const uint RootWindow = 2;
     private const int DesktopLeft = 76;
     private const int DesktopTop = 77;
     private const int DesktopWidth = 78;
@@ -880,6 +892,9 @@ public sealed partial class PlayerView : UserControl
 
     [DllImport("user32.dll")]
     private static extern nint WindowFromPoint(ScreenPoint point);
+
+    [DllImport("user32.dll")]
+    private static extern nint GetAncestor(nint window, uint which);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern nint FindWindowExW(nint parent, nint after, string kind, string? title);

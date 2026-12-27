@@ -39,14 +39,14 @@ public sealed partial class PlayerView : UserControl
     /// <summary>最后一次有操作的时刻；过了“控制栏停留”的秒数就收起上下栏。</summary>
     private DateTime lastInput = DateTime.UtcNow;
     private bool barsShown = true;
-    /// <summary>上下栏收起时指针也藏起来；这里记着藏没藏，好成对地显示回来。</summary>
-    private bool cursorHidden;
     /// <summary>
     /// 上次算动了时鼠标在屏幕上的位置（像素），收起上下栏时也记一次。鼠标离开它 <see cref="MoveDistance"/> 像素才算动了：
     /// 放着不动它也会自己抖一两个像素，系统还会给没动的指针补发“移动”；不用播放页里的坐标，进出全屏时它会变。
     /// </summary>
     private ScreenPoint lastPointer;
     private const int MoveDistance = 5;
+    /// <summary>收起后指针又变回箭头，已经连着补了几次鼠标输入（见 <see cref="KeepCursorHidden"/>）。</summary>
+    private int nudges;
     private bool overBar;
     private int openFlyouts;
     private bool seeking;
@@ -71,7 +71,7 @@ public sealed partial class PlayerView : UserControl
         {
             if (Visibility != Visibility.Visible)
             {
-                HideCursor(false);
+                ProtectedCursor = null;
             }
         });
         tap.Interval = TimeSpan.FromMilliseconds(GetDoubleClickTime());
@@ -282,6 +282,7 @@ public sealed partial class PlayerView : UserControl
     {
         NkuplayFfiMethods.Frame();
         UpdateClock(force: false);
+        KeepCursorHidden();
     }
 
     // ——进度和时间——
@@ -391,26 +392,46 @@ public sealed partial class PlayerView : UserControl
         {
             GetCursorPos(out lastPointer);
         }
-        HideCursor(!shown);
+        ProtectedCursor = shown ? null : Blank;
     }
 
     /// <summary>
-    /// 藏起或显示指针：藏的时候换成一个透明的光标（指针归 WinUI 管，Win32 的 ShowCursor、SetCursor 不起作用）。
-    /// WinUI 只在收到鼠标消息时才按指针下面的元素换光标（源码 CInputServices::UpdateCursor），鼠标不动就不换，
-    /// 所以让系统在原地补发一条：SetCursorPos 设到原来的位置也会发。它不算用户动了（见 <see cref="OnPointerMoved"/>）。
+    /// 上下栏收着时指针也一直藏着，每一帧看一次。光换 ProtectedCursor 不够：进出全屏、别的窗口开关时，系统会补发鼠标没动的“移动”，
+    /// WinUI 的输入线程收到就把屏幕上的指针变回箭头，也不告诉界面；之后再换光标屏幕也不理，要等下一次真的鼠标输入
+    /// （SetCursorPos 不算，它发的也是那种补发的移动）。所以看到变回箭头，就替鼠标挪开一像素再挪回来，
+    /// 这不算用户动了（见 <see cref="OnPointerMoved"/>）。
     /// </summary>
-    private void HideCursor(bool hide)
+    private void KeepCursorHidden()
     {
-        if (hide == cursorHidden)
+        var cursor = new CursorInfo { Size = Marshal.SizeOf<CursorInfo>() };
+        // 只管停在画面上的箭头：在别的窗口、标题栏能拖动的地方不归播放页管；用触摸时系统自己藏着，不能动它。
+        if (barsShown || !GetCursorInfo(ref cursor) || cursor.Flags != CursorShowing || cursor.Handle != Arrow
+            || WindowFromPoint(cursor.At) != ContentWindow)
         {
+            nudges = 0;
             return;
         }
-        cursorHidden = hide;
-        ProtectedCursor = hide ? Blank : null;
-        if (GetCursorPos(out var at))
+        // 正常一次就好；连着 10 次都没用就算了，不能没完没了地动鼠标。
+        if (++nudges <= 10)
         {
-            SetCursorPos(at.X, at.Y);
+            var aside = cursor.At.X > GetSystemMetrics(DesktopLeft) ? -1 : 1;
+            MoveMouse(cursor.At.X + aside, cursor.At.Y);
+            MoveMouse(cursor.At.X, cursor.At.Y);
         }
+    }
+
+    /// <summary>窗口里放 WinUI 内容的那个子窗口（标题栏能拖动的地方是另一个）。</summary>
+    private nint ContentWindow => window is null
+        ? 0
+        : FindWindowExW(WinRT.Interop.WindowNative.GetWindowHandle(window), 0, "Microsoft.UI.Content.DesktopChildSiteBridge", null);
+
+    /// <summary>把鼠标挪到屏幕上的这个位置（像素），算一次真的鼠标输入。系统要的坐标是整个桌面（所有屏幕）的 65536 分之几。</summary>
+    private static void MoveMouse(int x, int y)
+    {
+        static int Part(int at, int start, int size) => (int)(((at - start) * 2L + 1) * 32768 / size);
+        mouse_event(MouseMove | MouseAbsolute | MouseWholeDesktop,
+            Part(x, GetSystemMetrics(DesktopLeft), GetSystemMetrics(DesktopWidth)),
+            Part(y, GetSystemMetrics(DesktopTop), GetSystemMetrics(DesktopHeight)), 0, 0);
     }
 
     private static InputCursor? blank;
@@ -829,6 +850,43 @@ public sealed partial class PlayerView : UserControl
     [DllImport("user32.dll")]
     private static extern bool GetCursorPos(out ScreenPoint point);
 
+    /// <summary>屏幕上现在显示的指针（Win32 的 CURSORINFO）。</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CursorInfo
+    {
+        public int Size;
+        public int Flags;
+        public nint Handle;
+        public ScreenPoint At;
+    }
+
+    private const int CursorShowing = 1;
+    private const int DesktopLeft = 76;
+    private const int DesktopTop = 77;
+    private const int DesktopWidth = 78;
+    private const int DesktopHeight = 79;
+    private const uint MouseMove = 0x0001;
+    private const uint MouseWholeDesktop = 0x4000;
+    private const uint MouseAbsolute = 0x8000;
+
+    /// <summary>系统的箭头指针（IDC_ARROW）。</summary>
+    private static readonly nint Arrow = LoadCursorW(0, 32512);
+
     [DllImport("user32.dll")]
-    private static extern bool SetCursorPos(int x, int y);
+    private static extern bool GetCursorInfo(ref CursorInfo info);
+
+    [DllImport("user32.dll")]
+    private static extern nint LoadCursorW(nint module, nint name);
+
+    [DllImport("user32.dll")]
+    private static extern nint WindowFromPoint(ScreenPoint point);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern nint FindWindowExW(nint parent, nint after, string kind, string? title);
+
+    [DllImport("user32.dll")]
+    private static extern int GetSystemMetrics(int index);
+
+    [DllImport("user32.dll")]
+    private static extern void mouse_event(uint flags, int x, int y, uint data, nuint extra);
 }

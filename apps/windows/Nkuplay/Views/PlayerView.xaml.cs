@@ -160,6 +160,11 @@ public sealed partial class PlayerView : UserControl
         Fullscreen.Content = Icon(fullscreen ? "exit_fullscreen" : "fullscreen", 22);
         ToolTipService.SetToolTip(Fullscreen, fullscreen ? "退出全屏" : "全屏");
         ToolTipService.SetToolTip(Back, fullscreen ? "退出全屏" : "返回");
+        // 进出全屏时系统会把指针换回箭头（用快捷键时上下栏是收着的）：上下栏一起出来，过一会儿再一起收。
+        if (Visibility == Visibility.Visible)
+        {
+            Active();
+        }
     }
 
     internal void Update(State state)
@@ -325,9 +330,16 @@ public sealed partial class PlayerView : UserControl
             ToolTipService.SetToolTip(PlayPause, playing ? "暂停" : "播放");
         }
 
+        // 指针和上下栏一起出来、一起收：指针在窗口的边框、标题栏上时藏不了，上下栏就得在；指针停在那里和停在栏上一样，不收。
+        var onFrame = OverFrame();
+        if (onFrame && !barsShown)
+        {
+            Active();
+        }
+
         // 一会儿不动就收起上下栏；指针在栏上、弹出层开着、正在拖进度条时不收。
         var stay = TimeSpan.FromSeconds(Math.Max(1, state.BarStay));
-        var busy = overBar || openFlyouts > 0 || seeking || PanelOpen || Match.Visibility == Visibility.Visible;
+        var busy = overBar || onFrame || openFlyouts > 0 || seeking || PanelOpen || Match.Visibility == Visibility.Visible;
         if (barsShown && !busy && now - lastInput > stay)
         {
             ShowBars(false);
@@ -480,6 +492,27 @@ public sealed partial class PlayerView : UserControl
             lastPointer = at;
         }
         Active();
+    }
+
+    /// <summary>
+    /// 指针在窗口的边框或标题栏上。窗口模式时顶栏空着的地方（<see cref="DragArea"/>）能拖窗口，就是标题栏：
+    /// 那里的指针归系统管，播放页藏不了它，也收不到那里的“移动”。全屏时没有标题栏，不会在那上面。
+    /// </summary>
+    private bool OverFrame()
+    {
+        if (window is null || window.IsFullscreen || !GetCursorPos(out var at))
+        {
+            return false;
+        }
+        var handle = WinRT.Interop.WindowNative.GetWindowHandle(window);
+        if (GetAncestor(WindowFromPoint(at), RootWindow) != handle)
+        {
+            // 指针在别的窗口上。
+            return false;
+        }
+        // 2 是标题栏，10 到 17 是四边和四角（1 是窗口里面）。
+        var hit = SendMessage(handle, HitTest, IntPtr.Zero, (at.Y << 16) | (at.X & 0xFFFF)).ToInt64();
+        return hit is 2 or (>= 10 and <= 17);
     }
 
     private void OnBarEntered(object sender, PointerRoutedEventArgs e) => overBar = true;
@@ -653,6 +686,8 @@ public sealed partial class PlayerView : UserControl
 
     private void OnRightTapped(object sender, RightTappedRoutedEventArgs e)
     {
+        // 菜单一开指针就看得见了，上下栏一起出来（菜单开着时不收）。
+        Active();
         var playing = engine?.Playback.Phase is PlayPhase.Playing or PlayPhase.Buffering;
         var menu = new MenuFlyout();
         menu.Opening += OnFlyoutOpening;
@@ -846,4 +881,19 @@ public sealed partial class PlayerView : UserControl
 
     [DllImport("user32.dll")]
     private static extern bool GetCursorPos(out ScreenPoint point);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr WindowFromPoint(ScreenPoint point);
+
+    /// <summary>GetAncestor 的 GA_ROOT：最外层的窗口（WinUI 的内容在里面的子窗口上）。</summary>
+    private const uint RootWindow = 2;
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetAncestor(IntPtr window, uint flags);
+
+    /// <summary>WM_NCHITTEST：问窗口某个屏幕位置在它的哪一部分上。</summary>
+    private const uint HitTest = 0x0084;
+
+    [DllImport("user32.dll", EntryPoint = "SendMessageW")]
+    private static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
 }

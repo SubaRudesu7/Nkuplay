@@ -41,8 +41,16 @@ public sealed partial class PlayerView : UserControl
     private bool barsShown = true;
     /// <summary>上下栏收起时指针也藏起来；这里记着藏没藏，好成对地显示回来。</summary>
     private bool cursorHidden;
-    /// <summary>上次指针的位置：藏指针时系统可能补发一次“移动”，位置没变的不算动了。</summary>
-    private Windows.Foundation.Point lastPointer;
+    /// <summary>
+    /// 上次算动了时鼠标指针在屏幕上的位置（像素）；收起上下栏时也记成那一刻的。不用播放页里的坐标：指针没动，
+    /// 系统也会在藏指针、换页、进出全屏后补发“移动”，播放页挪了位置时按它里面的坐标比，就会当成动了。
+    /// </summary>
+    private ScreenPoint lastPointer;
+    /// <summary>
+    /// 鼠标离开 <see cref="lastPointer"/> 这么多像素才算动了：放着不动它也会自己抖一两个像素，
+    /// 沉浸时不能因为这个把指针和上下栏叫回来。
+    /// </summary>
+    private const int MoveDistance = 5;
     private bool overBar;
     private int openFlyouts;
     private bool seeking;
@@ -369,7 +377,7 @@ public sealed partial class PlayerView : UserControl
         Send(new Command.Seek(Seek.Value));
     }
 
-    /// <summary>显示或收起上下栏；收起时（沉浸）指针也藏起来，一动就回来。</summary>
+    /// <summary>显示或收起上下栏；收起时（沉浸）指针也藏起来，鼠标挪开一点就回来（见 <see cref="OnPointerMoved"/>）。</summary>
     private void ShowBars(bool shown)
     {
         barsShown = shown;
@@ -377,6 +385,11 @@ public sealed partial class PlayerView : UserControl
         {
             bar.Opacity = shown ? 1 : 0;
             bar.IsHitTestVisible = shown;
+        }
+        if (!shown)
+        {
+            // 从藏起来的这一刻起算：指针进播放页以后一直没动过时，lastPointer 还是以前的，藏指针后补发的“移动”会被当成动了。
+            GetCursorPos(out lastPointer);
         }
         HideCursor(!shown);
     }
@@ -451,14 +464,21 @@ public sealed partial class PlayerView : UserControl
         }
     }
 
+    /// <summary>
+    /// 指针动了：叫出上下栏，停留的时间重新算。鼠标（触控板）要在屏幕上离开上次算动了的地方 <see cref="MoveDistance"/> 像素才算，
+    /// 自己抖、系统补发的“移动”都不算；触摸和笔碰到画面就算。
+    /// </summary>
     private void OnPointerMoved(object sender, PointerRoutedEventArgs e)
     {
-        var at = e.GetCurrentPoint(Root).Position;
-        if (at == lastPointer)
+        if (e.Pointer.PointerDeviceType is PointerDeviceType.Mouse or PointerDeviceType.Touchpad)
         {
-            return;
+            if (!GetCursorPos(out var at)
+                || (Math.Abs(at.X - lastPointer.X) < MoveDistance && Math.Abs(at.Y - lastPointer.Y) < MoveDistance))
+            {
+                return;
+            }
+            lastPointer = at;
         }
-        lastPointer = at;
         Active();
     }
 
@@ -815,4 +835,15 @@ public sealed partial class PlayerView : UserControl
 
     [DllImport("user32.dll")]
     private static extern uint GetDoubleClickTime();
+
+    /// <summary>屏幕上的位置，像素（Win32 的 POINT）。</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ScreenPoint
+    {
+        public int X;
+        public int Y;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out ScreenPoint point);
 }

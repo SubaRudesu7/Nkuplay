@@ -39,10 +39,14 @@ public sealed partial class PlayerView : UserControl
     /// <summary>最后一次有操作的时刻；过了“控制栏停留”的秒数就收起上下栏。</summary>
     private DateTime lastInput = DateTime.UtcNow;
     private bool barsShown = true;
-    /// <summary>上下栏收起时指针也藏起来；这里记着藏没藏，好成对地显示回来。</summary>
-    private bool cursorHidden;
-    /// <summary>上次指针的位置：藏指针时系统可能补发一次“移动”，位置没变的不算动了。</summary>
-    private Windows.Foundation.Point lastPointer;
+    /// <summary>
+    /// 上次算动了时鼠标在屏幕上的位置（像素），收起上下栏时也记一次。鼠标离开它 <see cref="MoveDistance"/> 像素才算动了：
+    /// 放着不动它也会自己抖一两个像素，系统还会给没动的指针补发“移动”；不用播放页里的坐标，进出全屏时它会变。
+    /// </summary>
+    private ScreenPoint lastPointer;
+    private const int MoveDistance = 5;
+    /// <summary>收起后指针又变回箭头，已经连着补了几次鼠标输入（见 <see cref="KeepCursorHidden"/>）。</summary>
+    private int nudges;
     private bool overBar;
     private int openFlyouts;
     private bool seeking;
@@ -67,7 +71,7 @@ public sealed partial class PlayerView : UserControl
         {
             if (Visibility != Visibility.Visible)
             {
-                HideCursor(false);
+                ProtectedCursor = null;
             }
         });
         tap.Interval = TimeSpan.FromMilliseconds(GetDoubleClickTime());
@@ -145,13 +149,32 @@ public sealed partial class PlayerView : UserControl
     }
 
     /// <summary>窗口关闭时：放开画面。</summary>
-    internal void Release() => DetachVideo();
+    internal void Release()
+    {
+        // 窗口一关画面就没了，每一帧的检查（指针、焦点）不能再做：会抛异常，整个应用被系统强行结束。
+        StopRendering();
+        DetachVideo();
+    }
+
+    private void StopRendering()
+    {
+        if (rendering)
+        {
+            rendering = false;
+            CompositionTarget.Rendering -= OnRendering;
+        }
+    }
 
     internal void FullscreenChanged(bool fullscreen)
     {
         Fullscreen.Content = Icon(fullscreen ? "exit_fullscreen" : "fullscreen", 22);
         ToolTipService.SetToolTip(Fullscreen, fullscreen ? "退出全屏" : "全屏");
         ToolTipService.SetToolTip(Back, fullscreen ? "退出全屏" : "返回");
+        // 进出全屏时系统会把指针换回箭头：上下栏一起出来，过一会儿再一起收。
+        if (Visibility == Visibility.Visible)
+        {
+            Active();
+        }
     }
 
     internal void Update(State state)
@@ -213,11 +236,7 @@ public sealed partial class PlayerView : UserControl
         }
         else
         {
-            if (rendering)
-            {
-                rendering = false;
-                CompositionTarget.Rendering -= OnRendering;
-            }
+            StopRendering();
             DetachVideo();
             ClosePanel();
             HideVolumeHint();
@@ -273,6 +292,7 @@ public sealed partial class PlayerView : UserControl
     {
         NkuplayFfiMethods.Frame();
         UpdateClock(force: false);
+        KeepCursorHidden();
     }
 
     // ——进度和时间——
@@ -320,7 +340,7 @@ public sealed partial class PlayerView : UserControl
         // 一会儿不动就收起上下栏；指针在栏上、弹出层开着、正在拖进度条时不收。
         var stay = TimeSpan.FromSeconds(Math.Max(1, state.BarStay));
         var busy = overBar || openFlyouts > 0 || seeking || PanelOpen || Match.Visibility == Visibility.Visible;
-        if (barsShown && !busy && now - lastInput > stay)
+        if (barsShown && !busy && now - lastInput > stay && !OverFrame())
         {
             ShowBars(false);
         }
@@ -331,6 +351,8 @@ public sealed partial class PlayerView : UserControl
     /// 播放页开着时把键盘焦点留在播放页里。WinUI 只把按键交给有焦点的元素，窗口里没有焦点时快捷键就没用，
     /// 要点一下画面才好：首页的卡片拿不到焦点，详情页点过的那一集重建后焦点会丢，播放页刚显示时也常拿不到焦点。
     /// 所以每 0.1 秒看一次，焦点不在播放页里就拿回来；弹出层开着时不抢（一抢它就关了）。
+    /// 别的程序还会把键盘焦点设到窗口外框上（NVIDIA 悬浮窗弹提示时就会），WinUI 只在窗口重新激活时才交还给画面，
+    /// 这时元素的焦点看着还在，按键却到不了，所以连它一起看；窗口不在前台时不拿，不和别的窗口抢。
     /// </summary>
     private void KeepFocus()
     {
@@ -338,6 +360,11 @@ public sealed partial class PlayerView : UserControl
             || VisualTreeHelper.GetOpenPopupsForXamlRoot(XamlRoot).Count > 0)
         {
             return;
+        }
+        var keyboard = InputFocusController.GetForIsland(XamlRoot.ContentIsland);
+        if (!keyboard.HasFocus && GetForegroundWindow() == WindowHandle)
+        {
+            keyboard.TrySetFocus();
         }
         if (FocusManager.GetFocusedElement(XamlRoot) is UIElement focused && IsMine(focused))
         {
@@ -369,7 +396,7 @@ public sealed partial class PlayerView : UserControl
         Send(new Command.Seek(Seek.Value));
     }
 
-    /// <summary>显示或收起上下栏；收起时（沉浸）指针也藏起来，一动就回来。</summary>
+    /// <summary>上下栏和指针一起显示、一起收起（沉浸）；鼠标一动就一起回来。</summary>
     private void ShowBars(bool shown)
     {
         barsShown = shown;
@@ -378,44 +405,63 @@ public sealed partial class PlayerView : UserControl
             bar.Opacity = shown ? 1 : 0;
             bar.IsHitTestVisible = shown;
         }
-        HideCursor(!shown);
+        if (!shown)
+        {
+            GetCursorPos(out lastPointer);
+        }
+        ProtectedCursor = shown ? null : Blank;
     }
 
     /// <summary>
-    /// 藏起或显示指针（原来上下栏收起时只是把栏变透明，指针一直在：沉浸时指针不藏的原因）。
-    /// 指针归 WinUI 管，Win32 的 ShowCursor、SetCursor 不起作用（试过：计数变了，指针还在），
-    /// 所以换成一个透明的光标，显示时换回默认。
-    /// 只设 ProtectedCursor 不够：WinUI 要等指针动了才重新看指针在哪个元素上，进播放页以后指针一直没动的话，
-    /// 它还当指针停在原来那一页上，播放页的光标不起作用，沉浸时指针就不藏。所以同时直接设给整个窗口内容的指针源，
-    /// 指针动了以后再由 WinUI 按指针下面的元素管。
+    /// 上下栏收着时指针也一直藏着，每一帧看一次。光换 ProtectedCursor 不够：进出全屏、别的窗口开关时，系统会补发鼠标没动的“移动”，
+    /// WinUI 的输入线程收到就把屏幕上的指针变回箭头，也不告诉界面；之后再换光标屏幕也不理，要等下一次真的鼠标输入
+    /// （SetCursorPos 不算，它发的也是那种补发的移动）。所以看到变回箭头，就替鼠标挪开一像素再挪回来，
+    /// 这不算用户动了（见 <see cref="OnPointerMoved"/>）。
     /// </summary>
-    private void HideCursor(bool hide)
+    private void KeepCursorHidden()
     {
-        if (hide == cursorHidden)
+        var cursor = new CursorInfo { Size = Marshal.SizeOf<CursorInfo>() };
+        // 只管停在画面上的箭头：在别的窗口、标题栏能拖动的地方不归播放页管；用触摸时系统自己藏着，不能动它。
+        if (barsShown || !GetCursorInfo(ref cursor) || cursor.Flags != CursorShowing || cursor.Handle != Arrow
+            || WindowFromPoint(cursor.At) != ContentWindow)
         {
+            nudges = 0;
             return;
         }
-        cursorHidden = hide;
-        ProtectedCursor = hide ? Blank : null;
-        var cursor = hide ? Blank : Arrow;
-        if (cursor is null || XamlRoot?.ContentIsland is not { } island)
+        // 正常一次就好；连着 10 次都没用就算了，不能没完没了地动鼠标。
+        if (++nudges <= 10)
         {
-            return;
-        }
-        try
-        {
-            InputPointerSource.GetForIsland(island).Cursor = cursor;
-        }
-        catch (Exception)
-        {
-            // 取不到指针源时只靠 ProtectedCursor（指针动过以后照样能藏）。
+            var aside = cursor.At.X > GetSystemMetrics(DesktopLeft) ? -1 : 1;
+            MoveMouse(cursor.At.X + aside, cursor.At.Y);
+            MoveMouse(cursor.At.X, cursor.At.Y);
         }
     }
 
-    private static InputCursor? arrow;
+    /// <summary>指针停在标题栏能拖动的地方、窗口按钮、边框上：那里的指针归系统管，藏不了，所以上下栏也不收。</summary>
+    private bool OverFrame()
+    {
+        if (!GetCursorPos(out var at))
+        {
+            return false;
+        }
+        var under = WindowFromPoint(at);
+        return under != ContentWindow && GetAncestor(under, RootWindow) == WindowHandle;
+    }
 
-    /// <summary>默认的箭头光标。</summary>
-    private static InputCursor Arrow => arrow ??= InputSystemCursor.Create(InputSystemCursorShape.Arrow);
+    /// <summary>主窗口的句柄（整个窗口，包括标题栏和边框）。</summary>
+    private nint WindowHandle => window is null ? 0 : WinRT.Interop.WindowNative.GetWindowHandle(window);
+
+    /// <summary>窗口里放 WinUI 内容的那个子窗口（标题栏能拖动的地方是另一个）。</summary>
+    private nint ContentWindow => FindWindowExW(WindowHandle, 0, "Microsoft.UI.Content.DesktopChildSiteBridge", null);
+
+    /// <summary>把鼠标挪到屏幕上的这个位置（像素），算一次真的鼠标输入。系统要的坐标是整个桌面（所有屏幕）的 65536 分之几。</summary>
+    private static void MoveMouse(int x, int y)
+    {
+        static int Part(int at, int start, int size) => (int)(((at - start) * 2L + 1) * 32768 / size);
+        mouse_event(MouseMove | MouseAbsolute | MouseWholeDesktop,
+            Part(x, GetSystemMetrics(DesktopLeft), GetSystemMetrics(DesktopWidth)),
+            Part(y, GetSystemMetrics(DesktopTop), GetSystemMetrics(DesktopHeight)), 0, 0);
+    }
 
     private static InputCursor? blank;
 
@@ -453,12 +499,16 @@ public sealed partial class PlayerView : UserControl
 
     private void OnPointerMoved(object sender, PointerRoutedEventArgs e)
     {
-        var at = e.GetCurrentPoint(Root).Position;
-        if (at == lastPointer)
+        // 触摸和笔碰到画面就算；鼠标要真的挪开了才算（见 lastPointer）。
+        if (e.Pointer.PointerDeviceType is PointerDeviceType.Mouse or PointerDeviceType.Touchpad)
         {
-            return;
+            if (!GetCursorPos(out var at)
+                || (Math.Abs(at.X - lastPointer.X) < MoveDistance && Math.Abs(at.Y - lastPointer.Y) < MoveDistance))
+            {
+                return;
+            }
+            lastPointer = at;
         }
-        lastPointer = at;
         Active();
     }
 
@@ -633,6 +683,8 @@ public sealed partial class PlayerView : UserControl
 
     private void OnRightTapped(object sender, RightTappedRoutedEventArgs e)
     {
+        // 菜单一开指针就看得见了，上下栏一起出来。
+        Active();
         var playing = engine?.Playback.Phase is PlayPhase.Playing or PlayPhase.Buffering;
         var menu = new MenuFlyout();
         menu.Opening += OnFlyoutOpening;
@@ -815,4 +867,62 @@ public sealed partial class PlayerView : UserControl
 
     [DllImport("user32.dll")]
     private static extern uint GetDoubleClickTime();
+
+    /// <summary>屏幕上的位置，像素（Win32 的 POINT）。</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ScreenPoint
+    {
+        public int X;
+        public int Y;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out ScreenPoint point);
+
+    /// <summary>屏幕上现在显示的指针（Win32 的 CURSORINFO）。</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CursorInfo
+    {
+        public int Size;
+        public int Flags;
+        public nint Handle;
+        public ScreenPoint At;
+    }
+
+    private const int CursorShowing = 1;
+    private const uint RootWindow = 2;
+    private const int DesktopLeft = 76;
+    private const int DesktopTop = 77;
+    private const int DesktopWidth = 78;
+    private const int DesktopHeight = 79;
+    private const uint MouseMove = 0x0001;
+    private const uint MouseWholeDesktop = 0x4000;
+    private const uint MouseAbsolute = 0x8000;
+
+    /// <summary>系统的箭头指针（IDC_ARROW）。</summary>
+    private static readonly nint Arrow = LoadCursorW(0, 32512);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorInfo(ref CursorInfo info);
+
+    [DllImport("user32.dll")]
+    private static extern nint LoadCursorW(nint module, nint name);
+
+    [DllImport("user32.dll")]
+    private static extern nint WindowFromPoint(ScreenPoint point);
+
+    [DllImport("user32.dll")]
+    private static extern nint GetAncestor(nint window, uint which);
+
+    [DllImport("user32.dll")]
+    private static extern nint GetForegroundWindow();
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern nint FindWindowExW(nint parent, nint after, string kind, string? title);
+
+    [DllImport("user32.dll")]
+    private static extern int GetSystemMetrics(int index);
+
+    [DllImport("user32.dll")]
+    private static extern void mouse_event(uint flags, int x, int y, uint data, nuint extra);
 }
